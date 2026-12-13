@@ -301,8 +301,11 @@ double headroomDb(const QVariantMap &s) {
     // Reverb and echo arrive after the sound they come from, so they add to
     // its peaks by about half their level.
     // Chorus and flanger add their copies over the sound; vibrato replaces it.
-    const bool adds = s.value("modOn").toBool() && s.value("modMode").toString() != "vibrato";
-    const double modulation = adds ? 0.5 * s.value("modMix").toDouble() / 100.0 : 0.0;
+    // A full choir's crowd is as loud as the middle of the mix, and lifts a
+    // song's peaks by up to about 4 dB.
+    const QString modMode = s.value("modMode").toString();
+    const bool adds = s.value("modOn").toBool() && modMode != "vibrato";
+    const double modulation = adds ? (modMode == "choir" ? 0.65 : 0.5) * s.value("modMix").toDouble() / 100.0 : 0.0;
     const double level = dry * std::max(1.0, (1 + width) / 2) + 0.5 * wet + 0.5 * echo + modulation;
     const double mix = level > 1.0 ? 20.0 * std::log10(level) : 0.0;
     return -(boost + mix);

@@ -599,7 +599,10 @@ private slots:
         // middle of the mix.
         const QVector<float> voice = note(), silence(48000);
         const double sung = choirChange(voice, voice);
-        QVERIFY2(sung > 0.4, qPrintable(QString::number(sung)));
+        // At full mix, the crowd is at least as loud as the singer it
+        // follows: picking the voice out costs it level, which the choir
+        // gives back.
+        QVERIFY2(sung > 1.0, qPrintable(QString::number(sung)));
         QVERIFY2(choirChange(voice, silence) < 0.01 * sung, qPrintable(QString::number(choirChange(voice, silence))));
         QVERIFY2(choirChange(voice, scaled(voice, -1)) < 0.01 * sung,
                  qPrintable(QString::number(choirChange(voice, scaled(voice, -1)))));

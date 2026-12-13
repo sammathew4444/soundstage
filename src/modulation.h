@@ -57,10 +57,15 @@ public:
     static constexpr int kMinVoices = 2;
     static constexpr int kMaxVoices = 8;
     static constexpr double kMaxDelay = 0.07; // seconds, the longest any mode reaches
+    // Above 5 kHz a voice has little left but the hiss of its s and t
+    // sounds, and a drum kit its sizzle: the crowd leaves both out.
     static constexpr float kChoirHighCut = 5000.0f;
-    // What picking the voice out costs it in level, typically, given back:
-    // the choir keeps the slices the voice holds steady, not the whole voice.
-    static constexpr float kChoirMakeUp = 1.8f, kListenMakeUp = 1.4f;
+    // What picking the voice out costs it in level, given back. On real
+    // songs VocalFocus keeps about a tenth of the power in the middle of the
+    // mix (-10 dB), and a crowd standing to both sides puts half of its own
+    // in each ear: at full mix, this brings the crowd in each ear to about
+    // the level of the middle of the mix, where the voice is.
+    static constexpr float kChoirMakeUp = 3.9f, kListenMakeUp = 1.4f;
 
     explicit Modulation(double sampleRate)
         : m_rate(sampleRate > 0 ? sampleRate : 48000.0),
@@ -179,7 +184,7 @@ public:
             panL[v] = std::cos(angle);
             panR[v] = std::sin(angle);
         }
-        float level = (current == Choir ? 1.1f * kChoirMakeUp : 0.78f) / std::sqrt(float(count));
+        float level = voiceLevel(current, count, sFocus);
         // A member read every sample would be reloaded after every store, as
         // the state above would; a local stays in a register.
         bool isolating = m_isolating;
@@ -216,7 +221,7 @@ public:
                         panL[v] = std::cos(angle);
                         panR[v] = std::sin(angle);
                     }
-                    level = (current == Choir ? 1.1f * kChoirMakeUp : 0.78f) / std::sqrt(float(count));
+                    level = voiceLevel(current, count, sFocus);
                     const bool wanted = current == Choir || listening;
                     if (wanted && !isolating) {
                         startIsolating();
@@ -361,6 +366,16 @@ private:
     struct Biquad {
         float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
     };
+
+    // Each copy's level. The copies add up in power, so the whole is as
+    // loud with two as with eight: more voices make a fuller crowd, not a
+    // louder one. A stricter focus keeps less of the voice (about 2.5 dB
+    // from 0.3 to 0.9), which the choir gives back, so focus doesn't also
+    // turn the crowd down.
+    static float voiceLevel(int mode, int count, float focus) {
+        const float whole = mode == Choir ? 1.1f * kChoirMakeUp * (0.85f + 0.5f * focus) : 0.78f;
+        return whole / std::sqrt(float(count));
+    }
 
     // Picking out the voice from nothing: no old sound in what it has heard
     // or in the line the choir reads it from, and the sound going in faded
