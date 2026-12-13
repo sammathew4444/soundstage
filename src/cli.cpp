@@ -30,7 +30,7 @@ Room effects and an equalizer for everything this computer plays.
   preset <name>         Switch to a saved preset
   eq <preset>           Set the equalizer: flat, bass, treble, vocal, loudness,
                         rock, electronic, acoustic, night or podcast
-  mod <mode>            Modulation: chorus, flanger or vibrato, or off
+  mod <mode>            Modulation: chorus, flanger, vibrato or choir, or off
   set <setting> <value> Change one setting, such as reverbLevel 40
   settings [--json]     Show every setting and its range
   config                Print the PipeWire graph the engine runs
@@ -204,7 +204,7 @@ int run(int argc, char **argv) {
             if (!dsp::modulationModes().contains(value))
                 return fail("modMode takes " + dsp::modulationModes().join(", "));
             backend.change(key, value);
-        } else if (QStringList{"reverbOn", "echoOn", "eqOn", "modOn", "autoHeadroom"}.contains(key)) {
+        } else if (QStringList{"reverbOn", "echoOn", "eqOn", "modOn", "modListen", "autoHeadroom"}.contains(key)) {
             if (value != "true" && value != "false")
                 return fail(key + " takes true or false");
             backend.change(key, value == "true");
@@ -219,7 +219,7 @@ int run(int argc, char **argv) {
         QJsonObject o;
         for (const dsp::Param &p : dsp::params())
             o[p.key] = QJsonObject{{"value", s.value(p.key).toDouble()}, {"min", p.min}, {"max", p.max}};
-        for (const char *key : {"reverbOn", "echoOn", "eqOn", "modOn", "autoHeadroom", "enabled"})
+        for (const char *key : {"reverbOn", "echoOn", "eqOn", "modOn", "modListen", "autoHeadroom", "enabled"})
             o[key] = s.value(key).toBool();
         o["room"] = s.value("room").toString();
         o["modMode"] = s.value("modMode").toString();
@@ -234,7 +234,7 @@ int run(int argc, char **argv) {
         } else {
             for (const dsp::Param &p : dsp::params())
                 out(QStringLiteral("%1 = %2  (%3 to %4)").arg(p.key).arg(s.value(p.key).toDouble()).arg(p.min).arg(p.max));
-            for (const char *key : {"reverbOn", "echoOn", "eqOn", "modOn", "autoHeadroom"})
+            for (const char *key : {"reverbOn", "echoOn", "eqOn", "modOn", "modListen", "autoHeadroom"})
                 out(QStringLiteral("%1 = %2").arg(key, s.value(key).toBool() ? "true" : "false"));
             out("room = " + s.value("room").toString() + "  (" + backend.rooms().join(", ") + ")");
             out("modMode = " + s.value("modMode").toString() + "  (" + dsp::modulationModes().join(", ") + ")");

@@ -20,7 +20,7 @@ const QStringList kSceneKeys = {"room",       "size",       "decay",        "dam
                                 "dryLevel",   "preDelay",   "reverbTone",   "reverbLowCut", "reverbWidth",
                                 "echoTime",   "echoFeedback", "echoLevel", "width",        "reverbOn",
                                 "echoOn"};
-const QStringList kSwitches = {"reverbOn", "echoOn", "eqOn", "modOn", "autoHeadroom"};
+const QStringList kSwitches = {"reverbOn", "echoOn", "eqOn", "modOn", "modListen", "autoHeadroom"};
 
 QByteArray readAll(const QString &path) {
     QFile file(path);

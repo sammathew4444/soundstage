@@ -38,7 +38,7 @@ const QList<Param> &params();
 const Param *param(const QString &key);
 
 // Settings are a flat map: the numbers above, the switches (enabled, reverbOn,
-// echoOn, eqOn, modOn, autoHeadroom), the room, the scene and EQ preset ids,
+// echoOn, eqOn, modOn, modListen, autoHeadroom), the room, the scene and EQ preset ids,
 // the modulation mode, and eq, a list of ten gains in dB.
 // Modulation's modes, in the order the plugin numbers them.
 const QStringList &modulationModes();
@@ -111,7 +111,7 @@ bool isModulationControl(const QString &name);
 // plugin's version: a graph from an older plugin lacks its newer controls
 // and modes, and an engine finding one starts a current graph when
 // modulation is wanted.
-inline constexpr const char *kModulationMarker = "# Soundstage modulation, version 2";
+inline constexpr const char *kModulationMarker = "# Soundstage modulation, version 3";
 
 // The equalizer's response in dB at each frequency, as the graph computes it.
 double eqResponseDb(const QVector<double> &gains, double frequency, double rate = 48000);

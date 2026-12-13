@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "vocalfocus.h"
+
 namespace dsp {
 
 // Chorus, flanger, vibrato and choir: one stereo effect built on delay lines
@@ -21,12 +23,13 @@ namespace dsp {
 // - Vibrato is the swept copy alone, so the pitch itself wavers.
 // - Choir is a crowd: each voice drifts on its own slow random path rather
 //   than a regular sweep (a sweep is what makes a chorus sound like a pedal,
-//   and the whole song seem to breathe in time), lags by its own 15 to 45 ms,
-//   and stands at its own place across the stereo field. It listens to the
-//   centre of the mix, where the lead singer almost always is, and only to
-//   the singing range, 250 Hz to 5 kHz, so the band around the voice moves
-//   far less than the voice does. That is no true isolation: a centred snare
-//   or bass joins in a little too.
+//   and the whole song seem to breathe in time), lags by its own 25 to 60 ms,
+//   and stands at its own place across the stereo field. It sings along with
+//   the lead voice alone, as VocalFocus picks it out of the mix, in the
+//   singing range, 250 Hz to 5 kHz, so the band behind the voice is left as
+//   it was. Picking the voice out takes 21 ms, which the copies' lag
+//   absorbs: the sound itself is never delayed. Listening plays what was
+//   picked out in place of the sound, to hear how well it works on a song.
 //
 // It runs inside PipeWire's audio thread (through the LADSPA plugin in
 // ladspa/), so process() never allocates, locks or waits: everything is
@@ -47,17 +50,23 @@ public:
         float spread = 0.7f;    // how wide it spreads, 0 to 1
         float lowCut = 200.0f;  // Hz; below it chorus, flanger and choir leave the sound alone
         int voices = 4;         // chorus and choir, 2 to 8
+        float focus = 0.6f;     // how strictly the choir picks out the voice, 0 to 1
+        bool listen = false;    // play only the voice the choir picks out
     };
 
     static constexpr int kMinVoices = 2;
     static constexpr int kMaxVoices = 8;
-    static constexpr double kMaxDelay = 0.06; // seconds, the longest any mode reaches
+    static constexpr double kMaxDelay = 0.07; // seconds, the longest any mode reaches
     static constexpr float kChoirHighCut = 5000.0f;
+    // What picking the voice out costs it in level, typically, given back:
+    // the choir keeps the slices the voice holds steady, not the whole voice.
+    static constexpr float kChoirMakeUp = 1.8f, kListenMakeUp = 1.4f;
 
     explicit Modulation(double sampleRate)
         : m_rate(sampleRate > 0 ? sampleRate : 48000.0),
           m_smooth(float(1.0 - std::exp(-1.0 / (0.03 * m_rate)))),
-          m_fadeStep(float(1.0 / (0.012 * m_rate))), m_period(1.0 / m_rate) {
+          m_fadeStep(float(1.0 / (0.012 * m_rate))), m_period(1.0 / m_rate), m_isolate(m_rate),
+          m_warmStep(float(1.0 / (0.01 * m_rate))) {
         std::size_t need = std::size_t(std::ceil(kMaxDelay * m_rate)) + 8, size = 1;
         while (size < need)
             size <<= 1;
@@ -77,6 +86,8 @@ public:
         m_hpState = {};
         m_lpState = {};
         m_started = false;
+        m_isolating = false;
+        m_listen = false;
         placeVoices(m_voices, m_mode);
     }
 
@@ -91,6 +102,8 @@ public:
         const float spread = clean(target.spread, 0.7f, 0.0f, 1.0f);
         const float rate = clean(target.rate, 0.6f, 0.01f, 10.0f);
         const float lowCut = clean(target.lowCut, 200.0f, 10.0f, 2000.0f);
+        const float focus = clean(target.focus, 0.6f, 0.0f, 1.0f);
+        const bool listen = target.listen;
         if (std::fabs(lowCut - m_lowCut) >= 0.5f) {
             m_lowCut = lowCut;
             m_hp = biquad(true, std::min<double>(lowCut, 0.45 * m_rate));
@@ -106,20 +119,25 @@ public:
             m_feedback = feedback;
             m_spread = spread;
             m_rateHz = rate;
+            m_focus = focus;
+            m_listen = listen;
             m_fade = 1.0f;
             placeVoices(voices, mode);
         }
 
         // Off and settled: the sound as it came. The delay lines still keep
-        // up, so turning the effect on doesn't play back old sound.
-        if (mix <= 0.0f && m_mix < 1e-5f && mode == m_mode && voices == m_voices && m_fade >= 1.0f) {
+        // up, so turning the effect on doesn't play back old sound; picking
+        // out the voice stops, and starts afresh when it is next wanted.
+        if (mix <= 0.0f && m_mix < 1e-5f && mode == m_mode && voices == m_voices && !listen && !m_listen &&
+            m_fade >= 1.0f) {
             m_mix = 0.0f;
             m_feedbackState = {0, 0};
+            m_isolating = false;
             for (unsigned long i = 0; i < frames; ++i) {
                 const float l = inL[i], r = inR[i];
                 m_lines[0][m_write] = l;
                 m_lines[1][m_write] = r;
-                m_lines[2][m_write] = 0.5f * (l + r);
+                m_lines[2][m_write] = 0.0f;
                 m_write = (m_write + 1) & m_mask;
                 outL[i] = l;
                 outR[i] = r;
@@ -136,8 +154,13 @@ public:
         // assume each store might change them, reloading every one of them
         // every sample; as locals they stay in registers.
         float sMix = m_mix, sDepth = m_depth, sFeedback = m_feedback, sSpread = m_spread, sRate = m_rateHz;
-        float fade = m_fade;
+        float sFocus = m_focus, fade = m_fade, warm = m_warm;
         int current = m_mode, count = m_voices;
+        bool listening = m_listen;
+        const float warmStep = m_warmStep;
+        // The voice comes out of VocalFocus this many samples late; the
+        // choir reads that much less far back.
+        const float late = float(m_isolate.latency());
         float held[2] = {m_feedbackState[0], m_feedbackState[1]};
         Biquad hp = m_hp;
         const Biquad lp = m_lp;
@@ -156,7 +179,15 @@ public:
             panL[v] = std::cos(angle);
             panR[v] = std::sin(angle);
         }
-        float level = (current == Choir ? 1.1f : 0.78f) / std::sqrt(float(count));
+        float level = (current == Choir ? 1.1f * kChoirMakeUp : 0.78f) / std::sqrt(float(count));
+        // A member read every sample would be reloaded after every store, as
+        // the state above would; a local stays in a register.
+        bool isolating = m_isolating;
+        if ((current == Choir || listening) && !isolating) {
+            startIsolating();
+            warm = 0.0f;
+            isolating = true;
+        }
 
         for (unsigned long i = 0; i < frames; ++i) {
             sMix += (mix - sMix) * smooth;
@@ -164,15 +195,17 @@ public:
             sFeedback += (feedback - sFeedback) * smooth;
             sSpread += (spread - sSpread) * smooth;
             sRate += (rate - sRate) * smooth;
+            sFocus += (focus - sFocus) * smooth;
 
-            // A new mode or number of voices waits for the old one to fade
-            // out, then fades in.
-            if (mode != current || voices != count) {
+            // A new mode or number of voices, or listening, waits for the old
+            // one to fade out, then fades in.
+            if (mode != current || voices != count || listen != listening) {
                 fade -= fadeStep;
                 if (fade <= 0.0f) {
                     fade = 0.0f;
                     current = mode;
                     count = voices;
+                    listening = listen;
                     held[0] = held[1] = 0.0f;
                     for (auto *z : {hpz[0], hpz[1], lpz[0], lpz[1]})
                         z[0] = z[1] = 0.0f;
@@ -183,15 +216,28 @@ public:
                         panL[v] = std::cos(angle);
                         panR[v] = std::sin(angle);
                     }
-                    level = (current == Choir ? 1.1f : 0.78f) / std::sqrt(float(count));
+                    level = (current == Choir ? 1.1f * kChoirMakeUp : 0.78f) / std::sqrt(float(count));
+                    const bool wanted = current == Choir || listening;
+                    if (wanted && !isolating) {
+                        startIsolating();
+                        warm = 0.0f;
+                    }
+                    isolating = wanted;
                 }
             } else if (fade < 1.0f) {
                 fade = std::min(1.0f, fade + fadeStep);
             }
 
             const float in[2] = {inL[i], inR[i]};
-            const float mid = 0.5f * (in[0] + in[1]);
-            lines[2][write] = mid;
+            // The voice, picked out of the mix. Starting afresh, the sound
+            // going in fades up over 10 ms, so what comes out starts softly
+            // rather than with the jump from the silence before it.
+            float voiceNow = 0.0f;
+            if (isolating) {
+                const float ramp = warm < 1.0f ? (warm += warmStep) : 1.0f;
+                voiceNow = m_isolate.next(in[0] * ramp, in[1] * ramp, sFocus);
+            }
+            lines[2][write] = voiceNow;
             const float amount = sMix * fade;
             const double step = double(sRate) * period;
             float wet[2] = {0.0f, 0.0f};
@@ -211,7 +257,10 @@ public:
                     }
                     const float t = float(c.phase);
                     const float drift = c.from + (c.to - c.from) * t * t * (3.0f - 2.0f * t);
-                    const float sample = read(lines[2], write, sizeMask, (c.delay + 0.008f * sDepth * drift) * sr);
+                    // Up to 14 ms later still, never earlier: the voice can't
+                    // be read before it has been picked out.
+                    const float delay = (c.delay + 0.007f * sDepth * (1.0f + drift)) * sr - late;
+                    const float sample = read(lines[2], write, sizeMask, std::max(delay, 2.0f));
                     wet[0] += panL[v] * sample;
                     wet[1] += panR[v] * sample;
                 }
@@ -249,6 +298,11 @@ public:
 
             float out[2];
             for (int side = 0; side < 2; ++side) {
+                if (listening) {
+                    // Once faded in, exactly the voice, the same on both sides.
+                    out[side] = (1.0f - fade) * in[side] + fade * kListenMakeUp * voiceNow;
+                    continue;
+                }
                 if (current == Vibrato) {
                     out[side] = in[side] + amount * (wet[side] - in[side]);
                     continue;
@@ -269,8 +323,12 @@ public:
         m_feedback = sFeedback;
         m_spread = sSpread;
         m_rateHz = sRate;
+        m_focus = sFocus;
         m_fade = fade;
+        m_warm = warm;
+        m_isolating = isolating;
         m_mode = current;
+        m_listen = listening;
         std::copy(voice, voice + kMaxVoices, m_voice);
         m_feedbackState = {held[0], held[1]};
         // Flushed once a block: a filter ringing down into denormal numbers
@@ -304,6 +362,15 @@ private:
         float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
     };
 
+    // Picking out the voice from nothing: no old sound in what it has heard
+    // or in the line the choir reads it from, and the sound going in faded
+    // up from silence. Clearing them takes microseconds, so it can happen in
+    // the audio thread, once, when the choir or listening begins.
+    void startIsolating() {
+        m_isolate.reset();
+        std::fill(m_lines[2].begin(), m_lines[2].end(), 0.0f);
+    }
+
     // Where each voice sits for this many voices in this mode, the same
     // every time.
     void placeVoices(int count, int mode) {
@@ -318,8 +385,8 @@ private:
             const float pace = float(std::fmod(0.5 + 0.6180339887 * v, 1.0));
             c.seed = 0x9E3779B9u * std::uint32_t(v + 1) ^ 0x51ED27u;
             if (mode == Choir) {
-                // 15 to 45 ms behind, each a little off its even place.
-                c.delay = 0.015f + 0.030f * order + 0.002f * c.random();
+                // 26 to 46 ms behind, each a little off its even place.
+                c.delay = 0.026f + 0.020f * order + 0.002f * c.random();
                 c.speed = 0.7 + 0.6 * pace;
                 // Alternately left and right, from the middle outwards.
                 const int slot = v % 2 ? n - 1 - v / 2 : v / 2;
@@ -400,7 +467,9 @@ private:
     float m_smooth;
     float m_fadeStep;
     double m_period;
-    std::array<std::vector<float>, 3> m_lines; // left, right, and their middle
+    VocalFocus m_isolate;
+    float m_warmStep;
+    std::array<std::vector<float>, 3> m_lines; // left, right, and the voice the choir sings along with
     std::size_t m_mask = 0;
     std::size_t m_write = 0;
     Voice m_voice[kMaxVoices];
@@ -411,7 +480,10 @@ private:
     float m_lowCut = -1.0f;
     bool m_started = false;
     int m_mode = Chorus;
-    float m_mix = 0, m_depth = 0, m_feedback = 0, m_spread = 0, m_rateHz = 0, m_fade = 1;
+    float m_mix = 0, m_depth = 0, m_feedback = 0, m_spread = 0, m_rateHz = 0, m_focus = 0.6f, m_fade = 1;
+    float m_warm = 1.0f;       // how far the sound into VocalFocus has faded up, 0 to 1
+    bool m_isolating = false;  // VocalFocus is running
+    bool m_listen = false;
 };
 
 } // namespace dsp

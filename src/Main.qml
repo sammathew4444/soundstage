@@ -89,7 +89,7 @@ ApplicationWindow {
         case "chorus": return qsTr("Thicker and wider, as if more players joined in")
         case "flanger": return qsTr("A sweeping whoosh, like a jet passing")
         case "vibrato": return qsTr("The pitch itself wavers")
-        case "choir": return qsTr("A crowd singing along, loosely together, around the voice in the middle")
+        case "choir": return qsTr("A crowd singing along with the voice it picks out of the song")
         }
         return ""
     }
@@ -161,6 +161,11 @@ ApplicationWindow {
     Shortcut { sequence: "E"; enabled: !win.typing; onActivated: backend.toggle("echoOn") }
     Shortcut { sequence: "G"; enabled: !win.typing; onActivated: backend.toggle("eqOn") }
     Shortcut { sequence: "M"; enabled: !win.typing && backend.modulationAvailable; onActivated: backend.toggle("modOn") }
+    Shortcut {
+        sequence: "V"
+        enabled: !win.typing && backend.modulationAvailable && win.settings.modOn === true && win.settings.modMode === "choir"
+        onActivated: backend.toggle("modListen")
+    }
     Shortcut { sequence: "]"; enabled: !win.typing; onActivated: backend.nudge("reverbLevel", 5) }
     Shortcut { sequence: "["; enabled: !win.typing; onActivated: backend.nudge("reverbLevel", -5) }
     Shortcut { sequence: "Right"; enabled: !win.typing; onActivated: win.stepScene(1) }
@@ -518,6 +523,8 @@ ApplicationWindow {
                     readonly property bool flanger: win.settings.modMode === "flanger"
                     // Chorus and choir stack copies; flanger and vibrato have one.
                     readonly property bool voiced: ["chorus", "choir"].includes(win.settings.modMode)
+                    readonly property bool choir: win.settings.modMode === "choir"
+                    readonly property bool listening: choir && win.settings.modListen === true
 
                     tools: [
                         OmaDropdown {
@@ -532,7 +539,22 @@ ApplicationWindow {
                             displayText: win.modName(win.settings.modMode)
                             onActivated: index => backend.change("modMode", backend.modulationModes[index])
                         },
-                        Item { Layout.fillWidth: true }
+                        Item { Layout.fillWidth: true },
+                        // To hear how well the choir picks the voice out of a
+                        // song: that voice alone, in place of the song.
+                        OmaButton {
+                            objectName: "modListen"
+                            visible: backend.modulationAvailable && modulation.choir
+                            enabled: modulation.on
+                            glyph: Oma.glyphs.listen
+                            implicitWidth: 36
+                            checkable: true
+                            checked: modulation.listening
+                            onClicked: backend.toggle("modListen")
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 500
+                            ToolTip.text: qsTr("Hear only the voice it picks out (V)")
+                        }
                     ]
 
                     ParamSlider {
@@ -566,6 +588,14 @@ ApplicationWindow {
                         visible: backend.modulationAvailable && !modulation.flanger
                         key: "modSpread"; label: qsTr("Spread"); active: modulation.on
                         valueText: win.percent(win.settings.modSpread)
+                    }
+                    // How strictly the choir keeps to the voice: higher leaves
+                    // more of the band out of the crowd, and thins the crowd.
+                    ParamSlider {
+                        Layout.fillWidth: true
+                        visible: backend.modulationAvailable && modulation.choir
+                        key: "modFocus"; label: qsTr("Focus"); active: modulation.on
+                        valueText: win.percent(win.settings.modFocus)
                     }
                     // How many copies sing along: a row of buttons, as few
                     // choices as there are reads more quickly than a slider.
@@ -603,8 +633,9 @@ ApplicationWindow {
                         objectName: "modDetail"
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignLeft
-                        text: backend.modulationAvailable ? win.modDetail(win.settings.modMode)
-                                                          : qsTr("The modulation plugin isn't installed. Reinstall Soundstage to add it.")
+                        text: !backend.modulationAvailable ? qsTr("The modulation plugin isn't installed. Reinstall Soundstage to add it.")
+                              : modulation.listening ? qsTr("Playing only the voice it picks out, in place of the song")
+                              : win.modDetail(win.settings.modMode)
                         color: backend.modulationAvailable ? Oma.dim : theme.colors.red
                         font.pixelSize: Oma.caption
                         wrapMode: Text.Wrap
@@ -757,6 +788,7 @@ ApplicationWindow {
                     { keys: "E", action: qsTr("Echo on or off") },
                     { keys: "G", action: qsTr("Equalizer on or off") },
                     { keys: "M", action: qsTr("Modulation on or off") },
+                    { keys: "V", action: qsTr("Hear only the voice the choir picks out") },
                     { keys: "Ctrl+S", action: qsTr("Save the sound as a preset") },
                     { keys: "Ctrl+Z", action: qsTr("Undo") },
                     { keys: "Ctrl+Shift+Z", action: qsTr("Redo") },

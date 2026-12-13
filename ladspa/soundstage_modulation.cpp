@@ -3,7 +3,6 @@
 // this file only hands it PipeWire's buffers and controls.
 #include "modulation.h"
 
-#include <new>
 
 // LADSPA's interface, declared here from its public specification (version
 // 1.1) rather than from ladspa.h, which Arch ships in no package a desktop
@@ -50,18 +49,22 @@ namespace {
 
 constexpr int kRealtime = 0x1, kHardRealtime = 0x4;
 constexpr int kInput = 0x1, kOutput = 0x2, kControl = 0x4, kAudio = 0x8;
-constexpr int kBelow = 0x1, kAbove = 0x2, kInteger = 0x20;
-constexpr int kDefaultMinimum = 0x40, kDefaultLow = 0x80, kDefaultMiddle = 0xC0;
+constexpr int kBelow = 0x1, kAbove = 0x2, kToggled = 0x4, kInteger = 0x20;
+constexpr int kDefaultMinimum = 0x40, kDefaultLow = 0x80, kDefaultMiddle = 0xC0, kDefaultZero = 0x200;
 
-enum Port { InL, InR, OutL, OutR, Mode, Rate, Depth, Mix, Feedback, Spread, LowCut, Voices, PortCount };
+// New ports go at the end, so a graph written for an older plugin still
+// addresses the ports it knows by the same numbers.
+enum Port { InL, InR, OutL, OutR, Mode, Rate, Depth, Mix, Feedback, Spread, LowCut, Voices, Focus, Listen, PortCount };
 
 // The control names are what the engine's config and pw-cli address them by.
 const char *const kNames[PortCount] = {"In L",  "In R",     "Out L",  "Out R",        "Mode", "Rate (Hz)",
-                                       "Depth", "Mix",      "Feedback", "Spread",     "Low cut (Hz)", "Voices"};
+                                       "Depth", "Mix",      "Feedback", "Spread",     "Low cut (Hz)", "Voices",
+                                       "Focus", "Listen"};
 const LADSPA_PortDescriptor kPorts[PortCount] = {
     kInput | kAudio,   kInput | kAudio,   kOutput | kAudio,  kOutput | kAudio,
     kInput | kControl, kInput | kControl, kInput | kControl, kInput | kControl,
     kInput | kControl, kInput | kControl, kInput | kControl, kInput | kControl,
+    kInput | kControl, kInput | kControl,
 };
 const LADSPA_PortRangeHint kHints[PortCount] = {
     {0, 0, 0},
@@ -76,6 +79,8 @@ const LADSPA_PortRangeHint kHints[PortCount] = {
     {kBelow | kAbove | kDefaultMiddle, 0, 1},
     {kBelow | kAbove | kDefaultLow, 10, 2000},
     {kBelow | kAbove | kInteger | kDefaultLow, 2, 8},
+    {kBelow | kAbove | kDefaultMiddle, 0, 1},
+    {kToggled | kDefaultZero, 0, 0},
 };
 
 struct Instance {
@@ -88,8 +93,14 @@ float value(const Instance *self, Port port, float fallback) {
     return self->ports[port] ? *self->ports[port] : fallback;
 }
 
+// The host is C: running out of memory here is a null handle, never an
+// exception through it.
 LADSPA_Handle instantiate(const LADSPA_Descriptor *, unsigned long rate) {
-    return new (std::nothrow) Instance(rate);
+    try {
+        return new Instance(rate);
+    } catch (...) {
+        return nullptr;
+    }
 }
 
 void connectPort(LADSPA_Handle handle, unsigned long port, LADSPA_Data *location) {
@@ -112,6 +123,8 @@ void run(LADSPA_Handle handle, unsigned long frames) {
     settings.spread = value(self, Spread, settings.spread);
     settings.lowCut = value(self, LowCut, settings.lowCut);
     settings.voices = int(value(self, Voices, float(settings.voices)) + 0.5f);
+    settings.focus = value(self, Focus, settings.focus);
+    settings.listen = value(self, Listen, 0) > 0.5f;
     self->effect.process(self->ports[InL], self->ports[InR], self->ports[OutL], self->ports[OutR], frames, settings);
 }
 

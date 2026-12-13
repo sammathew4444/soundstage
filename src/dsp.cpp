@@ -14,7 +14,7 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-const QStringList kSwitches = {"enabled", "reverbOn", "echoOn", "eqOn", "modOn", "autoHeadroom"};
+const QStringList kSwitches = {"enabled", "reverbOn", "echoOn", "eqOn", "modOn", "modListen", "autoHeadroom"};
 
 double dbToGain(double db) { return std::pow(10.0, db / 20.0); }
 
@@ -74,6 +74,7 @@ const QList<Param> &params() {
         {"modFeedback", 0, 85, 50, false},
         {"modSpread", 0, 100, 70, false},
         {"modVoices", 2, 8, 4, false},
+        {"modFocus", 0, 100, 60, false},
     };
     return list;
 }
@@ -206,6 +207,7 @@ QVariantMap defaults() {
     map["eqPreset"] = "flat";
     map["modOn"] = false;
     map["modMode"] = "chorus";
+    map["modListen"] = false;
     QVariantList flat;
     for (int i = 0; i < kBands; ++i)
         flat << 0.0;
@@ -324,7 +326,9 @@ QList<QPair<QString, double>> controls(const QVariantMap &s, bool bypass) {
     }
     // Off or bypassed, the mix is zero, where the plugin passes the sound
     // through untouched. The bass stays out of a chorus, and a choir keeps to
-    // the singing range; a flanger sweeps more of the sound.
+    // the singing range; a flanger sweeps more of the sound. Listening to
+    // the voice the choir picks out belongs to the choir, and only while it
+    // plays.
     const QString mode = s.value("modMode").toString();
     const bool modulating = s.value("modOn").toBool() && !bypass;
     list << qMakePair(QStringLiteral("mod:Mode"), double(std::max<qsizetype>(0, modulationModes().indexOf(mode))))
@@ -334,7 +338,9 @@ QList<QPair<QString, double>> controls(const QVariantMap &s, bool bypass) {
          << qMakePair(QStringLiteral("mod:Feedback"), s.value("modFeedback").toDouble() / 100.0)
          << qMakePair(QStringLiteral("mod:Spread"), s.value("modSpread").toDouble() / 100.0)
          << qMakePair(QStringLiteral("mod:Low cut (Hz)"), mode == "flanger" ? 60.0 : mode == "choir" ? 250.0 : 200.0)
-         << qMakePair(QStringLiteral("mod:Voices"), double(std::lround(s.value("modVoices").toDouble())));
+         << qMakePair(QStringLiteral("mod:Voices"), double(std::lround(s.value("modVoices").toDouble())))
+         << qMakePair(QStringLiteral("mod:Focus"), s.value("modFocus").toDouble() / 100.0)
+         << qMakePair(QStringLiteral("mod:Listen"), modulating && mode == "choir" && s.value("modListen").toBool() ? 1.0 : 0.0);
     list << qMakePair(QStringLiteral("preDelay:Delay (s)"), s.value("preDelay").toDouble() / 1000.0)
          << qMakePair(QStringLiteral("revHigh:Freq"), s.value("reverbTone").toDouble())
          << qMakePair(QStringLiteral("revLow:Freq"), s.value("reverbLowCut").toDouble());
@@ -521,7 +527,7 @@ QString engineConfig(const QVariantMap &s, const QString &impulsePath, const QSt
         plugin.replace('\\', "\\\\").replace('"', "\\\"");
         nodes << QStringLiteral("          { type = ladspa name = mod plugin = \"%1\" label = soundstage_modulation %2 }")
                      .arg(plugin, control("mod", {"Mode", "Rate (Hz)", "Depth", "Mix", "Feedback", "Spread", "Low cut (Hz)",
-                                                  "Voices"}));
+                                                  "Voices", "Focus", "Listen"}));
         link("inL:Out", "mod:In L");
         link("inR:Out", "mod:In R");
         source = {{"L", "mod:Out L"}, {"R", "mod:Out R"}};
