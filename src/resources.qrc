@@ -1,0 +1,12 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="ParamSlider.qml">ParamSlider.qml</file>
+        <file alias="EqBand.qml">EqBand.qml</file>
+        <file alias="SceneCard.qml">SceneCard.qml</file>
+        <file alias="EffectPanel.qml">EffectPanel.qml</file>
+        <file alias="soundstage.svg">../share/soundstage.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/da.json">i18n/da.json</file>
+    </qresource>
+</RCC>

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Soundstage
+Comment=Room effects and an equalizer for everything you hear
+Comment[da]=Rumeffekter og equalizer til alt, du hører
+Exec=soundstage
+Icon=soundstage
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+StartupWMClass=soundstage

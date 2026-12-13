@@ -1,0 +1,79 @@
+# Soundstage
+
+Room effects and an equalizer for everything your computer plays. Pick a concert hall, a live arena or a cathedral, set how much of it you hear, and shape the sound with a ten-band equalizer. Music, videos, games and calls all play through it, on whichever speakers or headphones are the default.
+
+![Soundstage](docs/screenshot.png)
+
+## What it does
+
+- **Scenes**: Studio, Living room, Club, Big room, Concert hall, Live arena, Cathedral, Plate and Canyon, each a room with its own reverb, early reflections and stereo image. Live arena adds the slap echoes off a far wall.
+- **Reverb**: amount, the original sound's level, pre-delay, size, decay, damping, brightness, low cut and spread.
+- **Echo**: a repeating echo with time, repeats and level.
+- **Output**: stereo width (from mono to extra wide), volume, and *Prevent clipping*, which lowers the output by as much as the equalizer and effects add.
+- **Equalizer**: ten bands from 31 Hz to 16 kHz, ±12 dB, with presets (Bass boost, Vocal, Loudness, Rock, Late night, Podcast and more) and a curve of the response they add up to. Double-click a band to set it back to 0.
+- **Hear original** (B) switches the effects out without a gap, to compare.
+- **Presets**: save the whole sound under a name (Ctrl+S) and pick it from the strip.
+- Undo and redo every change.
+
+The effects keep playing after you close the window, and come back when you log in. Volume keys keep working as before: they still control your real speakers.
+
+## How it works
+
+Soundstage writes a [PipeWire filter-chain](https://docs.pipewire.org/page_module_filter_chain.html) graph and runs it as a systemd user service, `soundstage-engine.service`, which starts and stops with PipeWire. The graph is a WirePlumber *smart filter*: WirePlumber puts it in front of whatever output is the default, so nothing has to be rerouted and the default device never changes.
+
+Inside the graph, each scene's reverb is a stereo impulse response Soundstage synthesizes (early reflections, a darkening tail, distinct echoes for the arena) and plays through PipeWire's convolver. The echo is a feedback delay, and the equalizer is ten peaking biquads a side. Every slider changes the running graph in place with `pw-cli`, with no gap in the sound; only a new room, size, decay or damping restarts it, for a fraction of a second.
+
+Files:
+
+| | |
+|---|---|
+| `~/.config/soundstage/settings.json` | the current sound |
+| `~/.config/soundstage/presets.json` | your presets |
+| `~/.local/state/soundstage/` | the engine's config and impulse response |
+| `~/.config/systemd/user/soundstage-engine.service` | the service |
+
+## Shortcuts
+
+| Key | Action |
+|---|---|
+| Space | Turn the effects on or off |
+| B | Hear the original, to compare |
+| 1 – 9 | Pick a scene |
+| ← → | Previous or next scene |
+| [ ] | Less or more reverb |
+| R | Reverb on or off |
+| E | Echo on or off |
+| G | Equalizer on or off |
+| Ctrl+S | Save the sound as a preset |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
+| ? | Show the shortcuts |
+| Q | Quit (the effects keep playing) |
+
+## Command line
+
+Everything but `open` works without a window, for key bindings, scripts and agents:
+
+```sh
+soundstage on                  # start the effects
+soundstage scene arena         # switch scene
+soundstage set reverbLevel 30  # change one setting
+soundstage eq bass             # equalizer preset
+soundstage preset "Night drive"
+soundstage status --json
+soundstage off
+soundstage --help
+```
+
+A running window follows these changes as they happen.
+
+## Build
+
+Needs Qt 6 (base, declarative, wayland, svg), CMake, and PipeWire with WirePlumber 0.5 or newer.
+
+```sh
+bin/build                               # build into build/
+bin/test                                # run the tests offscreen
+cmake --install build --prefix ~/.local # put it in the app launcher
+```
+
+To remove it completely: `soundstage off`, then delete the files above.
