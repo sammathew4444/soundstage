@@ -7,6 +7,7 @@
   "%1 s tail": "%1 s tail",
   "%1%": "%1%",
   "%1k": "%1k",
+  "A crowd singing along, loosely together, around the voice in the middle": "A crowd singing along, loosely together, around the voice in the middle",
   "A sweeping whoosh, like a jet passing": "A sweeping whoosh, like a jet passing",
   "Acoustic": "Acoustic",
   "Amount": "Amount",
@@ -17,6 +18,7 @@
   "Cancel": "Cancel",
   "Canyon": "Canyon",
   "Cathedral": "Cathedral",
+  "Choir": "Choir",
   "Chorus": "Chorus",
   "Club": "Club",
   "Comparing: you are hearing the original sound.": "Comparing: you are hearing the original sound.",
@@ -103,6 +105,7 @@
   "Vast and stony": "Vast and stony",
   "Vibrato": "Vibrato",
   "Vocal": "Vocal",
+  "Voices": "Voices",
   "Volume": "Volume",
   "Your preset": "Your preset"
 }

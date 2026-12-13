@@ -1,4 +1,4 @@
-// Soundstage's chorus, flanger and vibrato as a LADSPA plugin, the plugin
+// Soundstage's chorus, flanger, vibrato and choir as a LADSPA plugin, the plugin
 // format PipeWire's filter-chain loads. The sound itself is dsp::Modulation;
 // this file only hands it PipeWire's buffers and controls.
 #include "modulation.h"
@@ -53,28 +53,29 @@ constexpr int kInput = 0x1, kOutput = 0x2, kControl = 0x4, kAudio = 0x8;
 constexpr int kBelow = 0x1, kAbove = 0x2, kInteger = 0x20;
 constexpr int kDefaultMinimum = 0x40, kDefaultLow = 0x80, kDefaultMiddle = 0xC0;
 
-enum Port { InL, InR, OutL, OutR, Mode, Rate, Depth, Mix, Feedback, Spread, LowCut, PortCount };
+enum Port { InL, InR, OutL, OutR, Mode, Rate, Depth, Mix, Feedback, Spread, LowCut, Voices, PortCount };
 
 // The control names are what the engine's config and pw-cli address them by.
 const char *const kNames[PortCount] = {"In L",  "In R",     "Out L",  "Out R",        "Mode", "Rate (Hz)",
-                                       "Depth", "Mix",      "Feedback", "Spread",     "Low cut (Hz)"};
+                                       "Depth", "Mix",      "Feedback", "Spread",     "Low cut (Hz)", "Voices"};
 const LADSPA_PortDescriptor kPorts[PortCount] = {
     kInput | kAudio,   kInput | kAudio,   kOutput | kAudio,  kOutput | kAudio,
     kInput | kControl, kInput | kControl, kInput | kControl, kInput | kControl,
-    kInput | kControl, kInput | kControl, kInput | kControl,
+    kInput | kControl, kInput | kControl, kInput | kControl, kInput | kControl,
 };
 const LADSPA_PortRangeHint kHints[PortCount] = {
     {0, 0, 0},
     {0, 0, 0},
     {0, 0, 0},
     {0, 0, 0},
-    {kBelow | kAbove | kInteger | kDefaultMinimum, 0, 2},
+    {kBelow | kAbove | kInteger | kDefaultMinimum, 0, 3},
     {kBelow | kAbove | kDefaultLow, 0.01f, 10},
     {kBelow | kAbove | kDefaultMiddle, 0, 1},
     {kBelow | kAbove | kDefaultMinimum, 0, 1},
     {kBelow | kAbove | kDefaultMiddle, 0, 0.85f},
     {kBelow | kAbove | kDefaultMiddle, 0, 1},
     {kBelow | kAbove | kDefaultLow, 10, 2000},
+    {kBelow | kAbove | kInteger | kDefaultLow, 2, 8},
 };
 
 struct Instance {
@@ -110,6 +111,7 @@ void run(LADSPA_Handle handle, unsigned long frames) {
     settings.feedback = value(self, Feedback, settings.feedback);
     settings.spread = value(self, Spread, settings.spread);
     settings.lowCut = value(self, LowCut, settings.lowCut);
+    settings.voices = int(value(self, Voices, float(settings.voices)) + 0.5f);
     self->effect.process(self->ports[InL], self->ports[InR], self->ports[OutL], self->ports[OutR], frames, settings);
 }
 
@@ -119,7 +121,7 @@ const LADSPA_Descriptor kDescriptor = {
     0x50554d, // an id of its own, outside the ranges LADSPA's registry hands out
     "soundstage_modulation",
     kRealtime | kHardRealtime,
-    "Soundstage modulation (chorus, flanger, vibrato)",
+    "Soundstage modulation (chorus, flanger, vibrato, choir)",
     "Soundstage",
     "MIT",
     PortCount,

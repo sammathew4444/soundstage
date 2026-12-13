@@ -4,43 +4,55 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace dsp {
 
-// Chorus, flanger and vibrato: one stereo effect built on a delay line whose
-// length a slow oscillator sweeps, which bends the pitch of the delayed copy
-// a little up and down.
+// Chorus, flanger, vibrato and choir: one stereo effect built on delay lines
+// whose length slowly moves, which bends the pitch of the delayed copy a
+// little up and down.
 //
-// - Chorus mixes three such copies, each with its own delay and speed, over
-//   the original, the way several players never quite agree. Only what is
-//   above the low cut goes through it, so the bass and kick stay solid.
+// - Chorus mixes two to eight copies, each with its own delay and speed,
+//   over the original, the way several players never quite agree. Only what
+//   is above the low cut goes through it, so the bass and kick stay solid.
 // - Flanger sweeps one very short delay and feeds it back into itself: the
 //   moving comb of notches that sounds like a jet passing.
 // - Vibrato is the swept copy alone, so the pitch itself wavers.
+// - Choir is a crowd: each voice drifts on its own slow random path rather
+//   than a regular sweep (a sweep is what makes a chorus sound like a pedal,
+//   and the whole song seem to breathe in time), lags by its own 15 to 45 ms,
+//   and stands at its own place across the stereo field. It listens to the
+//   centre of the mix, where the lead singer almost always is, and only to
+//   the singing range, 250 Hz to 5 kHz, so the band around the voice moves
+//   far less than the voice does. That is no true isolation: a centred snare
+//   or bass joins in a little too.
 //
 // It runs inside PipeWire's audio thread (through the LADSPA plugin in
 // ladspa/), so process() never allocates, locks or waits: everything is
 // allocated when it is made. Changes to the settings glide over about 30 ms
-// rather than jump, and a change of mode fades the effect out and back in,
-// so neither clicks. With the mix at zero it passes the sound through
-// untouched, sample for sample.
+// rather than jump, and a change of mode or of the number of voices fades
+// the effect out and back in, so neither clicks. With the mix at zero it
+// passes the sound through untouched, sample for sample.
 class Modulation {
 public:
-    enum Mode { Chorus = 0, Flanger = 1, Vibrato = 2 };
+    enum Mode { Chorus = 0, Flanger = 1, Vibrato = 2, Choir = 3 };
 
     struct Settings {
         int mode = Chorus;
-        float rate = 0.6f;      // the sweep, in Hz
-        float depth = 0.5f;     // how far it sweeps, 0 to 1
+        float rate = 0.6f;      // the sweep or the drift, in Hz
+        float depth = 0.5f;     // how far it moves, 0 to 1
         float mix = 0.5f;       // how much of the effect, 0 to 1
         float feedback = 0.5f;  // the flanger's resonance, 0 to 0.85
-        float spread = 0.7f;    // how far apart the two sides sweep, 0 to 1
-        float lowCut = 200.0f;  // Hz; below it chorus and flanger leave the sound alone
+        float spread = 0.7f;    // how wide it spreads, 0 to 1
+        float lowCut = 200.0f;  // Hz; below it chorus, flanger and choir leave the sound alone
+        int voices = 4;         // chorus and choir, 2 to 8
     };
 
-    static constexpr int kVoices = 3;
-    static constexpr double kMaxDelay = 0.032; // seconds, the longest any mode reaches
+    static constexpr int kMinVoices = 2;
+    static constexpr int kMaxVoices = 8;
+    static constexpr double kMaxDelay = 0.06; // seconds, the longest any mode reaches
+    static constexpr float kChoirHighCut = 5000.0f;
 
     explicit Modulation(double sampleRate)
         : m_rate(sampleRate > 0 ? sampleRate : 48000.0),
@@ -52,31 +64,37 @@ public:
         m_mask = size - 1;
         for (auto &line : m_lines)
             line.assign(size, 0.0f);
+        m_lp = biquad(false, std::min<double>(kChoirHighCut, 0.45 * m_rate));
         reset();
     }
 
-    // Silence in the delay line, and the oscillators back where they start.
+    // Silence in the delay lines, and the voices back where they start.
     void reset() {
         for (auto &line : m_lines)
             std::fill(line.begin(), line.end(), 0.0f);
         m_write = 0;
-        for (int v = 0; v < kVoices; ++v)
-            m_phase[v] = double(v) / kVoices;
         m_feedbackState = {0, 0};
-        m_hp = {};
+        m_hpState = {};
+        m_lpState = {};
         m_started = false;
+        placeVoices(m_voices, m_mode);
     }
 
     // In and out may be the same buffers.
     void process(const float *inL, const float *inR, float *outL, float *outR, unsigned long frames,
                  const Settings &target) {
-        const int mode = std::clamp(target.mode, 0, 2);
+        const int mode = std::clamp(target.mode, 0, 3);
+        const int voices = std::clamp(target.voices, kMinVoices, kMaxVoices);
         const float mix = clean(target.mix, 0.0f, 0.0f, 1.0f);
         const float depth = clean(target.depth, 0.5f, 0.0f, 1.0f);
         const float feedback = clean(target.feedback, 0.5f, 0.0f, 0.85f);
         const float spread = clean(target.spread, 0.7f, 0.0f, 1.0f);
         const float rate = clean(target.rate, 0.6f, 0.01f, 10.0f);
-        setLowCut(clean(target.lowCut, 200.0f, 10.0f, 2000.0f));
+        const float lowCut = clean(target.lowCut, 200.0f, 10.0f, 2000.0f);
+        if (std::fabs(lowCut - m_lowCut) >= 0.5f) {
+            m_lowCut = lowCut;
+            m_hp = biquad(true, std::min<double>(lowCut, 0.45 * m_rate));
+        }
 
         // The first block takes the settings as they are, rather than gliding
         // in from the defaults.
@@ -89,17 +107,19 @@ public:
             m_spread = spread;
             m_rateHz = rate;
             m_fade = 1.0f;
+            placeVoices(voices, mode);
         }
 
-        // Off and settled: the sound as it came. The delay line still keeps
+        // Off and settled: the sound as it came. The delay lines still keep
         // up, so turning the effect on doesn't play back old sound.
-        if (mix <= 0.0f && m_mix < 1e-5f && mode == m_mode && m_fade >= 1.0f) {
+        if (mix <= 0.0f && m_mix < 1e-5f && mode == m_mode && voices == m_voices && m_fade >= 1.0f) {
             m_mix = 0.0f;
             m_feedbackState = {0, 0};
             for (unsigned long i = 0; i < frames; ++i) {
                 const float l = inL[i], r = inR[i];
                 m_lines[0][m_write] = l;
                 m_lines[1][m_write] = r;
+                m_lines[2][m_write] = 0.5f * (l + r);
                 m_write = (m_write + 1) & m_mask;
                 outL[i] = l;
                 outR[i] = r;
@@ -107,8 +127,6 @@ public:
             return;
         }
 
-        static constexpr double kVoiceSpeed[kVoices] = {1.0, 0.83, 1.19};
-        static constexpr float kVoiceDelay[kVoices] = {0.0105f, 0.0155f, 0.0205f};
         const float sr = float(m_rate), smooth = m_smooth, fadeStep = m_fadeStep;
         const std::size_t sizeMask = m_mask;
         const double period = m_period;
@@ -119,13 +137,26 @@ public:
         // every sample; as locals they stay in registers.
         float sMix = m_mix, sDepth = m_depth, sFeedback = m_feedback, sSpread = m_spread, sRate = m_rateHz;
         float fade = m_fade;
-        int current = m_mode;
-        double phase[kVoices] = {m_phase[0], m_phase[1], m_phase[2]};
+        int current = m_mode, count = m_voices;
         float held[2] = {m_feedbackState[0], m_feedbackState[1]};
-        float hp[2][2] = {{m_hp[0][0], m_hp[0][1]}, {m_hp[1][0], m_hp[1][1]}};
-        const float b0 = m_b0, b1 = m_b1, b2 = m_b2, a1 = m_a1, a2 = m_a2;
-        float *lines[2] = {m_lines[0].data(), m_lines[1].data()};
+        Biquad hp = m_hp;
+        const Biquad lp = m_lp;
+        float hpz[2][2] = {{m_hpState[0][0], m_hpState[0][1]}, {m_hpState[1][0], m_hpState[1][1]}};
+        float lpz[2][2] = {{m_lpState[0][0], m_lpState[0][1]}, {m_lpState[1][0], m_lpState[1][1]}};
+        float *lines[3] = {m_lines[0].data(), m_lines[1].data(), m_lines[2].data()};
         std::size_t write = m_write;
+        Voice voice[kMaxVoices];
+        std::copy(m_voice, m_voice + kMaxVoices, voice);
+
+        // Where each choir voice stands, as left and right gains of equal
+        // power. Spread changes slowly, so once a block is often enough.
+        float panL[kMaxVoices], panR[kMaxVoices];
+        for (int v = 0; v < count; ++v) {
+            const float angle = 0.7853982f * (1.0f + voice[v].place * sSpread);
+            panL[v] = std::cos(angle);
+            panR[v] = std::sin(angle);
+        }
+        float level = (current == Choir ? 1.1f : 0.78f) / std::sqrt(float(count));
 
         for (unsigned long i = 0; i < frames; ++i) {
             sMix += (mix - sMix) * smooth;
@@ -134,67 +165,99 @@ public:
             sSpread += (spread - sSpread) * smooth;
             sRate += (rate - sRate) * smooth;
 
-            // A new mode waits for the old one to fade out, then fades in.
-            if (mode != current) {
+            // A new mode or number of voices waits for the old one to fade
+            // out, then fades in.
+            if (mode != current || voices != count) {
                 fade -= fadeStep;
                 if (fade <= 0.0f) {
                     fade = 0.0f;
                     current = mode;
+                    count = voices;
                     held[0] = held[1] = 0.0f;
-                    hp[0][0] = hp[0][1] = hp[1][0] = hp[1][1] = 0.0f;
+                    for (auto *z : {hpz[0], hpz[1], lpz[0], lpz[1]})
+                        z[0] = z[1] = 0.0f;
+                    placeVoices(count, current);
+                    std::copy(m_voice, m_voice + kMaxVoices, voice);
+                    for (int v = 0; v < count; ++v) {
+                        const float angle = 0.7853982f * (1.0f + voice[v].place * sSpread);
+                        panL[v] = std::cos(angle);
+                        panR[v] = std::sin(angle);
+                    }
+                    level = (current == Choir ? 1.1f : 0.78f) / std::sqrt(float(count));
                 }
             } else if (fade < 1.0f) {
                 fade = std::min(1.0f, fade + fadeStep);
             }
 
+            const float in[2] = {inL[i], inR[i]};
+            const float mid = 0.5f * (in[0] + in[1]);
+            lines[2][write] = mid;
+            const float amount = sMix * fade;
             const double step = double(sRate) * period;
-            for (int v = 0; v < kVoices; ++v) {
-                phase[v] += step * kVoiceSpeed[v];
-                if (phase[v] >= 1.0)
-                    phase[v] -= 1.0;
+            float wet[2] = {0.0f, 0.0f};
+
+            if (current == Choir) {
+                lines[0][write] = in[0];
+                lines[1][write] = in[1];
+                for (int v = 0; v < count; ++v) {
+                    Voice &c = voice[v];
+                    // A smooth random path: from one random point to the
+                    // next, eased in and out, a new point every cycle.
+                    c.phase += step * c.speed;
+                    if (c.phase >= 1.0) {
+                        c.phase -= 1.0;
+                        c.from = c.to;
+                        c.to = c.random();
+                    }
+                    const float t = float(c.phase);
+                    const float drift = c.from + (c.to - c.from) * t * t * (3.0f - 2.0f * t);
+                    const float sample = read(lines[2], write, sizeMask, (c.delay + 0.008f * sDepth * drift) * sr);
+                    wet[0] += panL[v] * sample;
+                    wet[1] += panR[v] * sample;
+                }
+            } else {
+                for (int v = 0; v < count; ++v) {
+                    voice[v].phase += step * voice[v].speed;
+                    if (voice[v].phase >= 1.0)
+                        voice[v].phase -= 1.0;
+                }
+                for (int side = 0; side < 2; ++side) {
+                    // The right side runs up to half a cycle behind the left.
+                    const double offset = side ? 0.5 * sSpread : 0.0;
+                    float *line = lines[side];
+                    const bool flanger = current == Flanger;
+                    line[write] = in[side] + (flanger ? sFeedback * held[side] : 0.0f);
+                    if (current == Chorus) {
+                        for (int v = 0; v < count; ++v) {
+                            const float swing = 0.005f * sDepth * sine(voice[v].phase + offset);
+                            wet[side] += read(line, write, sizeMask, (voice[v].delay + swing) * sr);
+                        }
+                    } else if (flanger) {
+                        // From a third of a millisecond to about five.
+                        const float sweep = 0.5f + 0.5f * sine(voice[0].phase + offset);
+                        float w = read(line, write, sizeMask, (0.0003f + 0.0045f * sDepth * sweep) * sr);
+                        held[side] = std::fabs(w) < 1e-15f ? 0.0f : w;
+                        // Resonance piles up as the feedback rises; keep its
+                        // peaks near the level of the sound.
+                        wet[side] = w * std::min(1.0f, 1.5f * (1.0f - sFeedback));
+                    } else {
+                        const float sweep = 0.5f + 0.5f * sine(voice[0].phase + offset);
+                        wet[side] = read(line, write, sizeMask, (0.002f + 0.003f * sDepth * sweep) * sr);
+                    }
+                }
             }
 
-            const float in[2] = {inL[i], inR[i]};
             float out[2];
-            const float amount = sMix * fade;
             for (int side = 0; side < 2; ++side) {
-                // The right side runs up to half a cycle behind the left.
-                const double offset = side ? 0.5 * sSpread : 0.0;
-                float *line = lines[side];
-                const bool flanger = current == Flanger;
-                line[write] = in[side] + (flanger ? sFeedback * held[side] : 0.0f);
-
-                float wet = 0.0f;
-                if (current == Chorus) {
-                    for (int v = 0; v < kVoices; ++v) {
-                        const float swing = 0.005f * sDepth * sine(phase[v] + offset);
-                        wet += read(line, write, sizeMask, (kVoiceDelay[v] + swing) * sr);
-                    }
-                    wet *= 0.45f;
-                } else if (flanger) {
-                    // From a third of a millisecond to about five.
-                    const float sweep = 0.5f + 0.5f * sine(phase[0] + offset);
-                    wet = read(line, write, sizeMask, (0.0003f + 0.0045f * sDepth * sweep) * sr);
-                    held[side] = std::fabs(wet) < 1e-15f ? 0.0f : wet;
-                    // Resonance piles up as the feedback rises; keep its
-                    // peaks near the level of the sound.
-                    wet *= std::min(1.0f, 1.5f * (1.0f - sFeedback));
-                } else {
-                    const float sweep = 0.5f + 0.5f * sine(phase[0] + offset);
-                    wet = read(line, write, sizeMask, (0.002f + 0.003f * sDepth * sweep) * sr);
-                }
-
                 if (current == Vibrato) {
-                    out[side] = in[side] + amount * (wet - in[side]);
-                } else {
-                    // A Butterworth high-pass (the Audio EQ Cookbook's), on
-                    // the effect only.
-                    float *z = hp[side];
-                    const float y = b0 * wet + z[0];
-                    z[0] = b1 * wet - a1 * y + z[1];
-                    z[1] = b2 * wet - a2 * y;
-                    out[side] = in[side] + amount * y;
+                    out[side] = in[side] + amount * (wet[side] - in[side]);
+                    continue;
                 }
+                float y = (current == Chorus || current == Choir) ? wet[side] * level : wet[side];
+                y = run(hp, hpz[side], y);
+                if (current == Choir)
+                    y = run(lp, lpz[side], y);
+                out[side] = in[side] + amount * y;
             }
             write = (write + 1) & sizeMask;
             outL[i] = out[0];
@@ -208,18 +271,70 @@ public:
         m_rateHz = sRate;
         m_fade = fade;
         m_mode = current;
-        for (int v = 0; v < kVoices; ++v)
-            m_phase[v] = phase[v];
+        std::copy(voice, voice + kMaxVoices, m_voice);
         m_feedbackState = {held[0], held[1]};
         // Flushed once a block: a filter ringing down into denormal numbers
         // would slow every sample after it.
         for (int side = 0; side < 2; ++side)
-            for (int k = 0; k < 2; ++k)
-                m_hp[side][k] = std::fabs(hp[side][k]) < 1e-20f ? 0.0f : hp[side][k];
+            for (int k = 0; k < 2; ++k) {
+                m_hpState[side][k] = std::fabs(hpz[side][k]) < 1e-20f ? 0.0f : hpz[side][k];
+                m_lpState[side][k] = std::fabs(lpz[side][k]) < 1e-20f ? 0.0f : lpz[side][k];
+            }
         m_write = write;
     }
 
 private:
+    struct Voice {
+        float delay = 0.01f;   // seconds, where it sits
+        double speed = 1.0;    // its pace against the rate
+        double phase = 0.0;    // through its sweep, or towards its next point
+        float place = 0.0f;    // across the stereo field, -1 to 1 (choir)
+        float from = 0.0f, to = 0.0f;
+        std::uint32_t seed = 1;
+        // A small generator of its own (xorshift): no locks, no allocation.
+        float random() {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            return float(seed) * (2.0f / 4294967296.0f) - 1.0f;
+        }
+    };
+
+    struct Biquad {
+        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+    };
+
+    // Where each voice sits for this many voices in this mode, the same
+    // every time.
+    void placeVoices(int count, int mode) {
+        m_voices = std::clamp(count, kMinVoices, kMaxVoices);
+        const int n = m_voices;
+        for (int v = 0; v < kMaxVoices; ++v) {
+            Voice &c = m_voice[v];
+            const float order = n > 1 ? float(v) / float(n - 1) : 0.0f;
+            // Speeds stepped by the golden ratio: never two alike, and
+            // neighbouring delays get far-apart speeds, so no two voices
+            // that sound alike also move alike.
+            const float pace = float(std::fmod(0.5 + 0.6180339887 * v, 1.0));
+            c.seed = 0x9E3779B9u * std::uint32_t(v + 1) ^ 0x51ED27u;
+            if (mode == Choir) {
+                // 15 to 45 ms behind, each a little off its even place.
+                c.delay = 0.015f + 0.030f * order + 0.002f * c.random();
+                c.speed = 0.7 + 0.6 * pace;
+                // Alternately left and right, from the middle outwards.
+                const int slot = v % 2 ? n - 1 - v / 2 : v / 2;
+                c.place = n > 1 ? -1.0f + 2.0f * float(slot) / float(n - 1) : 0.0f;
+                c.from = c.random();
+                c.to = c.random();
+            } else {
+                c.delay = 0.0105f + 0.010f * order;
+                c.speed = 0.83 + 0.36 * pace;
+                c.place = 0.0f;
+            }
+            c.phase = double(v) / n;
+        }
+    }
+
     static float clean(float value, float fallback, float low, float high) {
         return std::isfinite(value) ? std::clamp(value, low, high) : fallback;
     }
@@ -261,32 +376,39 @@ private:
         return ((c3 * t + c2) * t + c1) * t + x0;
     }
 
-    // The high-pass's coefficients, from the Audio EQ Cookbook.
-    void setLowCut(float frequency) {
-        if (std::fabs(frequency - m_lowCut) < 0.5f)
-            return;
-        m_lowCut = frequency;
-        const double w0 = 2.0 * 3.14159265358979323846 * std::min<double>(frequency, 0.45 * m_rate) / m_rate;
+    // Butterworth high- and low-pass filters, from the Audio EQ Cookbook.
+    Biquad biquad(bool highpass, double frequency) const {
+        const double w0 = 2.0 * 3.14159265358979323846 * frequency / m_rate;
         const double alpha = std::sin(w0) / (2.0 * 0.7071067811865476), c = std::cos(w0), a0 = 1.0 + alpha;
-        m_b0 = float((1.0 + c) / 2.0 / a0);
-        m_b1 = float(-(1.0 + c) / a0);
-        m_b2 = m_b0;
-        m_a1 = float(-2.0 * c / a0);
-        m_a2 = float((1.0 - alpha) / a0);
+        Biquad f;
+        f.b0 = float((highpass ? 1.0 + c : 1.0 - c) / 2.0 / a0);
+        f.b1 = float((highpass ? -(1.0 + c) : 1.0 - c) / a0);
+        f.b2 = f.b0;
+        f.a1 = float(-2.0 * c / a0);
+        f.a2 = float((1.0 - alpha) / a0);
+        return f;
+    }
+
+    static float run(const Biquad &f, float *z, float x) {
+        const float y = f.b0 * x + z[0];
+        z[0] = f.b1 * x - f.a1 * y + z[1];
+        z[1] = f.b2 * x - f.a2 * y;
+        return y;
     }
 
     double m_rate;
     float m_smooth;
     float m_fadeStep;
     double m_period;
-    std::array<std::vector<float>, 2> m_lines;
+    std::array<std::vector<float>, 3> m_lines; // left, right, and their middle
     std::size_t m_mask = 0;
     std::size_t m_write = 0;
-    double m_phase[kVoices] = {};
+    Voice m_voice[kMaxVoices];
+    int m_voices = 4;
     std::array<float, 2> m_feedbackState{};
-    std::array<std::array<float, 2>, 2> m_hp{};
+    Biquad m_hp, m_lp;
+    std::array<std::array<float, 2>, 2> m_hpState{}, m_lpState{};
     float m_lowCut = -1.0f;
-    float m_b0 = 1, m_b1 = 0, m_b2 = 0, m_a1 = 0, m_a2 = 0;
     bool m_started = false;
     int m_mode = Chorus;
     float m_mix = 0, m_depth = 0, m_feedback = 0, m_spread = 0, m_rateHz = 0, m_fade = 1;

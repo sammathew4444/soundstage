@@ -323,6 +323,8 @@ private slots:
 
         QVariantMap s = dsp::defaults();
         const QString config = dsp::engineConfig(s, "/tmp/room.wav", "/opt/a \"b\"/mod.so");
+        QVERIFY(config.contains(dsp::kModulationMarker));
+        QVERIFY(!plain.contains(dsp::kModulationMarker));
         QVERIFY(config.contains("type = ladspa name = mod plugin = \"/opt/a \\\"b\\\"/mod.so\" label = soundstage_modulation"));
         QVERIFY(config.contains("{ output = \"inL:Out\" input = \"mod:In L\" }"));
         // Everything after it hears it: the reverb, the echo and the dry path.
@@ -358,6 +360,12 @@ private slots:
         QCOMPARE(value(dsp::controls(s), "mod:Mode"), 1.0);
         QCOMPARE(value(dsp::controls(s), "mod:Low cut (Hz)"), 60.0);
         QCOMPARE(value(dsp::controls(s, true), "mod:Mix"), 0.0);
+        s["modMode"] = "choir";
+        s["modVoices"] = 6.4;
+        QCOMPARE(value(dsp::controls(s), "mod:Mode"), 3.0);
+        QCOMPARE(value(dsp::controls(s), "mod:Low cut (Hz)"), 250.0);
+        QCOMPARE(value(dsp::controls(s), "mod:Voices"), 6.0);
+        QCOMPARE(dsp::normalized(s)["modVoices"].toDouble(), 6.0);
         QVERIFY(dsp::isModulationControl("mod:Rate (Hz)"));
         QVERIFY(!dsp::isModulationControl("mixL:Gain 1"));
 
@@ -500,7 +508,8 @@ private slots:
         float last = 0, worst = 0;
         long t = 0;
         for (int b = 0; b < blocks; ++b) {
-            s.mode = (b / 40) % 3;
+            s.mode = (b / 40) % 4;
+            s.voices = 2 + (b / 29) % 7;
             s.mix = (b / 25) % 2 ? 1.0f : 0.0f;
             s.depth = (b / 33) % 2 ? 1.0f : 0.2f;
             float l[block], r[block];
@@ -514,6 +523,70 @@ private slots:
             }
         }
         QVERIFY2(worst < 0.05f, qPrintable(QString::number(worst)));
+    }
+
+    // How much a choir changes a 1 s tone: the difference against the
+    // tone, as a share of it, over the last half second.
+    static double choirChange(float frequency, bool centre, int voices = 6) {
+        dsp::Modulation effect(48000);
+        dsp::Modulation::Settings s;
+        s.mode = dsp::Modulation::Choir;
+        s.mix = 1;
+        s.depth = 1;
+        s.voices = voices;
+        s.lowCut = 250;
+        const int n = 48000;
+        QVector<float> l(n), r(n), outL(n), outR(n);
+        for (int i = 0; i < n; ++i) {
+            l[i] = 0.5f * std::sin(2 * 3.14159265f * frequency * i / 48000);
+            r[i] = centre ? l[i] : -l[i];
+        }
+        effect.process(l.data(), r.data(), outL.data(), outR.data(), n, s);
+        double in = 0, diff = 0;
+        for (int i = n / 2; i < n; ++i) {
+            in += l[i] * l[i] + r[i] * r[i];
+            diff += (outL[i] - l[i]) * (outL[i] - l[i]) + (outR[i] - r[i]) * (outR[i] - r[i]);
+        }
+        return std::sqrt(diff / in);
+    }
+
+    void choirFollowsTheSinger() {
+        // A voice in the middle draws a crowd; a guitar panned hard to the
+        // sides, the same in each but opposite, draws none.
+        QVERIFY2(choirChange(1000, true) > 0.4, qPrintable(QString::number(choirChange(1000, true))));
+        QVERIFY2(choirChange(1000, false) < 0.01, qPrintable(QString::number(choirChange(1000, false))));
+    }
+
+    void choirKeepsToTheSingingRange() {
+        const double voice = choirChange(1000, true);
+        QVERIFY2(choirChange(50, true) < 0.1 * voice, qPrintable(QString::number(choirChange(50, true))));
+        QVERIFY2(choirChange(14000, true) < 0.1 * voice, qPrintable(QString::number(choirChange(14000, true))));
+    }
+
+    void voicesKeepTheLevel() {
+        // More voices sound bigger, not louder: two and eight stay within
+        // a few dB of each other, in a chorus and in a choir.
+        for (int mode : {int(dsp::Modulation::Chorus), int(dsp::Modulation::Choir)}) {
+            double level[2];
+            for (int k = 0; k < 2; ++k) {
+                dsp::Modulation effect(48000);
+                dsp::Modulation::Settings s;
+                s.mode = mode;
+                s.mix = 1;
+                s.voices = k ? 8 : 2;
+                QRandomGenerator random(3);
+                const int n = 48000 * 2;
+                QVector<float> l(n), r(n), outL(n), outR(n);
+                for (int i = 0; i < n; ++i)
+                    l[i] = r[i] = float(random.generateDouble() * 2 - 1) * 0.3f;
+                effect.process(l.data(), r.data(), outL.data(), outR.data(), n, s);
+                double e = 0;
+                for (int i = n / 2; i < n; ++i)
+                    e += (outL[i] - l[i]) * (outL[i] - l[i]);
+                level[k] = 10 * std::log10(e);
+            }
+            QVERIFY2(std::fabs(level[1] - level[0]) < 4, qPrintable(QStringLiteral("mode %1: %2 dB").arg(mode).arg(level[1] - level[0])));
+        }
     }
 
     void modulationKeepsUpWithRealTime() {
@@ -531,9 +604,19 @@ private slots:
         for (int b = 0; b < blocks; ++b)
             effect.process(l.data(), r.data(), outL.data(), outR.data(), block, s);
         const double share = timer.nsecsElapsed() / 1e9 / 60.0;
-        qInfo("chorus: %.3f%% of one core", share * 100);
+        qInfo("chorus, 4 voices: %.3f%% of one core", share * 100);
         // Real time is 100%; even a slow machine should stay far below 2%.
         QVERIFY2(share < 0.02, qPrintable(QString::number(share)));
+
+        dsp::Modulation choir(48000);
+        s.mode = dsp::Modulation::Choir;
+        s.voices = 8;
+        timer.restart();
+        for (int b = 0; b < blocks; ++b)
+            choir.process(l.data(), r.data(), outL.data(), outR.data(), block, s);
+        const double choirShare = timer.nsecsElapsed() / 1e9 / 60.0;
+        qInfo("choir, 8 voices: %.3f%% of one core", choirShare * 100);
+        QVERIFY2(choirShare < 0.02, qPrintable(QString::number(choirShare)));
     }
 
     void pluginLoadsTheWayPipeWireLoadsIt() {
@@ -567,17 +650,17 @@ private slots:
             names << d->names[i];
         // The names the engine's config and pw-cli use.
         for (const char *name : {"In L", "In R", "Out L", "Out R", "Mode", "Rate (Hz)", "Depth", "Mix", "Feedback",
-                                    "Spread", "Low cut (Hz)"})
+                                    "Spread", "Low cut (Hz)", "Voices"})
             QVERIFY2(names.contains(name), qPrintable(name));
 
         void *instance = d->instantiate(d, 48000);
         QVERIFY(instance);
-        float in[2][512], out[2][512], controls[7] = {0, 0.6f, 0.5f, 0, 0.5f, 0.7f, 200};
+        float in[2][512], out[2][512], controls[8] = {0, 0.6f, 0.5f, 0, 0.5f, 0.7f, 200, 4};
         for (int i = 0; i < 512; ++i)
             in[0][i] = in[1][i] = std::sin(i * 0.05f);
         for (unsigned long i = 0; i < 4; ++i)
             d->connect(instance, i, i < 2 ? in[i] : out[i - 2]);
-        for (unsigned long i = 0; i < 7; ++i)
+        for (unsigned long i = 0; i < 8; ++i)
             d->connect(instance, 4 + i, &controls[i]);
         d->activate(instance);
         d->run(instance, 512);

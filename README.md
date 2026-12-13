@@ -9,7 +9,7 @@ Room effects and an equalizer for everything your computer plays. Pick a concert
 - **Scenes**: Studio, Living room, Club, Big room, Concert hall, Live arena, Cathedral, Plate and Canyon, each a room with its own reverb, early reflections and stereo image. Live arena adds the slap echoes off a far wall.
 - **Reverb**: amount, the original sound's level, pre-delay, size, decay, damping, brightness, low cut and spread.
 - **Echo**: a repeating echo with time, repeats and level.
-- **Modulation**: chorus (thicker and wider, as if more players joined in), flanger (a sweeping whoosh) or vibrato (the pitch itself wavers), with rate, depth, mix, and spread or feedback. Chorus leaves the bass and kick alone. It sits before the room, so the reverb and echo carry it too, and it rides on top of whichever scene is playing.
+- **Modulation**: chorus (thicker and wider, as if more players joined in), flanger (a sweeping whoosh), vibrato (the pitch itself wavers) or choir (a crowd singing along), with rate, depth, mix, spread or feedback, and 2 to 8 voices for chorus and choir. Chorus leaves the bass and kick alone. Choir gives each voice its own slow random drift and timing instead of a regular sweep, spreads the voices across the stereo field, and listens only to the centre of the mix in the singing range (250 Hz to 5 kHz), where the lead vocal almost always is; it isn't true vocal isolation, so a centred snare or bass joins in a little. It sits before the room, so the reverb and echo carry it too, and it rides on top of whichever scene is playing.
 - **Output**: stereo width (from mono to extra wide), volume, and *Prevent clipping*, which lowers the output by as much as the equalizer and effects add.
 - **Equalizer**: ten bands from 31 Hz to 16 kHz, ±12 dB, with presets (Bass boost, Vocal, Loudness, Rock, Late night, Podcast and more) and a curve of the response they add up to. Double-click a band to set it back to 0.
 - **Hear original** (B) switches the effects out without a gap, to compare.
@@ -62,7 +62,8 @@ soundstage on                  # start the effects
 soundstage scene arena         # switch scene
 soundstage set reverbLevel 30  # change one setting
 soundstage eq bass             # equalizer preset
-soundstage mod chorus          # or flanger, vibrato, off
+soundstage mod choir           # or chorus, flanger, vibrato, off
+soundstage set modVoices 6     # 2 to 8 voices
 soundstage preset "Night drive"
 soundstage status --json
 soundstage off

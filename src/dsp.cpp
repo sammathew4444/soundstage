@@ -73,6 +73,7 @@ const QList<Param> &params() {
         {"modMix", 0, 100, 50, false},
         {"modFeedback", 0, 85, 50, false},
         {"modSpread", 0, 100, 70, false},
+        {"modVoices", 2, 8, 4, false},
     };
     return list;
 }
@@ -225,6 +226,8 @@ QVariantMap normalized(const QVariantMap &settings) {
             map[key] = settings.value(key).toBool();
     if (room(settings.value("room").toString()))
         map["room"] = settings.value("room").toString();
+    // A count of voices is a whole number, whatever a hand-edited file says.
+    map["modVoices"] = std::round(map["modVoices"].toDouble());
     if (modulationModes().contains(settings.value("modMode").toString()))
         map["modMode"] = settings.value("modMode").toString();
     for (const QString &key : {QStringLiteral("scene"), QStringLiteral("eqPreset")})
@@ -320,8 +323,8 @@ QList<QPair<QString, double>> controls(const QVariantMap &s, bool bypass) {
         list << qMakePair(QStringLiteral("out%1:Gain 1").arg(side), m.output);
     }
     // Off or bypassed, the mix is zero, where the plugin passes the sound
-    // through untouched. The bass stays out of a chorus; a flanger sweeps
-    // more of the sound.
+    // through untouched. The bass stays out of a chorus, and a choir keeps to
+    // the singing range; a flanger sweeps more of the sound.
     const QString mode = s.value("modMode").toString();
     const bool modulating = s.value("modOn").toBool() && !bypass;
     list << qMakePair(QStringLiteral("mod:Mode"), double(std::max<qsizetype>(0, modulationModes().indexOf(mode))))
@@ -330,7 +333,8 @@ QList<QPair<QString, double>> controls(const QVariantMap &s, bool bypass) {
          << qMakePair(QStringLiteral("mod:Mix"), modulating ? s.value("modMix").toDouble() / 100.0 : 0.0)
          << qMakePair(QStringLiteral("mod:Feedback"), s.value("modFeedback").toDouble() / 100.0)
          << qMakePair(QStringLiteral("mod:Spread"), s.value("modSpread").toDouble() / 100.0)
-         << qMakePair(QStringLiteral("mod:Low cut (Hz)"), mode == "flanger" ? 60.0 : 200.0);
+         << qMakePair(QStringLiteral("mod:Low cut (Hz)"), mode == "flanger" ? 60.0 : mode == "choir" ? 250.0 : 200.0)
+         << qMakePair(QStringLiteral("mod:Voices"), double(std::lround(s.value("modVoices").toDouble())));
     list << qMakePair(QStringLiteral("preDelay:Delay (s)"), s.value("preDelay").toDouble() / 1000.0)
          << qMakePair(QStringLiteral("revHigh:Freq"), s.value("reverbTone").toDouble())
          << qMakePair(QStringLiteral("revLow:Freq"), s.value("reverbLowCut").toDouble());
@@ -479,7 +483,7 @@ QByteArray wav(const QVector<float> &interleaved, int channels, int rate) {
 }
 
 const QStringList &modulationModes() {
-    static const QStringList modes{"chorus", "flanger", "vibrato"};
+    static const QStringList modes{"chorus", "flanger", "vibrato", "choir"};
     return modes;
 }
 
@@ -516,7 +520,8 @@ QString engineConfig(const QVariantMap &s, const QString &impulsePath, const QSt
         QString plugin = modulationPlugin;
         plugin.replace('\\', "\\\\").replace('"', "\\\"");
         nodes << QStringLiteral("          { type = ladspa name = mod plugin = \"%1\" label = soundstage_modulation %2 }")
-                     .arg(plugin, control("mod", {"Mode", "Rate (Hz)", "Depth", "Mix", "Feedback", "Spread", "Low cut (Hz)"}));
+                     .arg(plugin, control("mod", {"Mode", "Rate (Hz)", "Depth", "Mix", "Feedback", "Spread", "Low cut (Hz)",
+                                                  "Voices"}));
         link("inL:Out", "mod:In L");
         link("inR:Out", "mod:In R");
         source = {{"L", "mod:Out L"}, {"R", "mod:Out R"}};
@@ -568,6 +573,7 @@ QString engineConfig(const QVariantMap &s, const QString &impulsePath, const QSt
     }
 
     return QStringLiteral(R"(# Written by Soundstage; it is rewritten whenever a setting changes.
+%4
 context.spa-libs = {
     audio.convert.* = audioconvert/libspa-audioconvert
     support.*       = support/libspa-support
@@ -608,7 +614,8 @@ context.modules = [
   }
 ]
 )")
-        .arg(nodes.join('\n'), links.join('\n'), QString::fromLatin1(kNodeName));
+        .arg(nodes.join('\n'), links.join('\n'), QString::fromLatin1(kNodeName),
+             modulationPlugin.isEmpty() ? QStringLiteral("#") : QString::fromLatin1(kModulationMarker));
 }
 
 double eqResponseDb(const QVector<double> &gains, double frequency, double rate) {

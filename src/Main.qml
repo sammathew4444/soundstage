@@ -80,6 +80,7 @@ ApplicationWindow {
         case "chorus": return qsTr("Chorus")
         case "flanger": return qsTr("Flanger")
         case "vibrato": return qsTr("Vibrato")
+        case "choir": return qsTr("Choir")
         }
         return id
     }
@@ -88,6 +89,7 @@ ApplicationWindow {
         case "chorus": return qsTr("Thicker and wider, as if more players joined in")
         case "flanger": return qsTr("A sweeping whoosh, like a jet passing")
         case "vibrato": return qsTr("The pitch itself wavers")
+        case "choir": return qsTr("A crowd singing along, loosely together, around the voice in the middle")
         }
         return ""
     }
@@ -514,6 +516,8 @@ ApplicationWindow {
                     Layout.horizontalStretchFactor: 1
                     Layout.minimumWidth: 250
                     readonly property bool flanger: win.settings.modMode === "flanger"
+                    // Chorus and choir stack copies; flanger and vibrato have one.
+                    readonly property bool voiced: ["chorus", "choir"].includes(win.settings.modMode)
 
                     tools: [
                         OmaDropdown {
@@ -562,6 +566,37 @@ ApplicationWindow {
                         visible: backend.modulationAvailable && !modulation.flanger
                         key: "modSpread"; label: qsTr("Spread"); active: modulation.on
                         valueText: win.percent(win.settings.modSpread)
+                    }
+                    // How many copies sing along: a row of buttons, as few
+                    // choices as there are reads more quickly than a slider.
+                    RowLayout {
+                        objectName: "modVoices"
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        visible: backend.modulationAvailable && modulation.voiced
+                        opacity: modulation.on ? 1 : 0.45
+                        spacing: 4
+
+                        Label {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignLeft
+                            text: qsTr("Voices")
+                            font.pixelSize: Oma.body
+                            elide: Text.ElideRight
+                        }
+                        Repeater {
+                            model: [2, 3, 4, 5, 6, 7, 8]
+                            delegate: OmaButton {
+                                required property int modelData
+                                objectName: "voices" + modelData
+                                implicitWidth: 28
+                                implicitHeight: 26
+                                text: win.num(modelData, 0)
+                                checkable: true
+                                checked: Number(win.settings.modVoices) === modelData
+                                onClicked: backend.change("modVoices", modelData)
+                            }
+                        }
                     }
                     Item { Layout.fillHeight: true }
                     Label {

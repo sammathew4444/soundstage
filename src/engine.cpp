@@ -29,7 +29,7 @@ SystemEngine::SystemEngine(const QString &stateDirectory, const QString &unitDir
       m_unitDirectory(unitDirectory.isEmpty() ? userDirectory("XDG_CONFIG_HOME", ".config") + "/systemd/user"
                                               : unitDirectory) {
     QFile config(configPath());
-    m_graphModulation = config.open(QIODevice::ReadOnly) && config.readAll().contains("soundstage_modulation");
+    m_graphModulation = config.open(QIODevice::ReadOnly) && config.readAll().contains(dsp::kModulationMarker);
 }
 
 QString SystemEngine::modulationPlugin() const {

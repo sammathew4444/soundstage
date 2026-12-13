@@ -107,6 +107,11 @@ QString engineConfig(const QVariantMap &settings, const QString &impulsePath,
                      const QString &modulationPlugin = QString());
 // The modulation plugin's controls, which only a graph that has it accepts.
 bool isModulationControl(const QString &name);
+// Stamped into a config whose graph has the modulation plugin, with the
+// plugin's version: a graph from an older plugin lacks its newer controls
+// and modes, and an engine finding one starts a current graph when
+// modulation is wanted.
+inline constexpr const char *kModulationMarker = "# Soundstage modulation, version 2";
 
 // The equalizer's response in dB at each frequency, as the graph computes it.
 double eqResponseDb(const QVector<double> &gains, double frequency, double rate = 48000);
