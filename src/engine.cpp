@@ -1,5 +1,6 @@
 #include "engine.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QEventLoopLocker>
 #include <QFile>
@@ -26,7 +27,23 @@ SystemEngine::SystemEngine(const QString &stateDirectory, const QString &unitDir
       m_stateDirectory(stateDirectory.isEmpty() ? userDirectory("XDG_STATE_HOME", ".local/state") + "/soundstage"
                                                 : stateDirectory),
       m_unitDirectory(unitDirectory.isEmpty() ? userDirectory("XDG_CONFIG_HOME", ".config") + "/systemd/user"
-                                              : unitDirectory) {}
+                                              : unitDirectory) {
+    QFile config(configPath());
+    m_graphModulation = config.open(QIODevice::ReadOnly) && config.readAll().contains("soundstage_modulation");
+}
+
+QString SystemEngine::modulationPlugin() const {
+    if (m_pluginSet)
+        return QFileInfo(m_plugin).isFile() ? QFileInfo(m_plugin).absoluteFilePath() : QString();
+    const QString here = QCoreApplication::applicationDirPath();
+    for (const QString &candidate : {here + "/soundstage-modulation.so", here + "/../lib/soundstage/soundstage-modulation.so",
+                                     QStringLiteral("/usr/lib/soundstage/soundstage-modulation.so")}) {
+        const QFileInfo file(candidate);
+        if (file.isFile())
+            return file.canonicalFilePath();
+    }
+    return QString();
+}
 
 SystemEngine::~SystemEngine() {
     if (m_metadata) {
@@ -176,17 +193,19 @@ void SystemEngine::startChain(const QVariantMap &settings) {
     const QByteArray unit = unitText(pipewire, configPath()).toUtf8();
     QFile existing(unitPath());
     const bool unitChanged = !existing.open(QIODevice::ReadOnly) || existing.readAll() != unit;
-    if (!writeFile(configPath(), dsp::engineConfig(settings, m_impulse).toUtf8())
+    const QString plugin = modulationPlugin();
+    if (!writeFile(configPath(), dsp::engineConfig(settings, m_impulse, plugin).toUtf8())
         || (unitChanged && !writeFile(unitPath(), unit))) {
         setError("write-failed");
         finish();
         return;
     }
 
-    auto restart = [this, systemctl, finish] {
-        run(systemctl, {"--user", "enable", kUnit}, [this, systemctl, finish](int, const QByteArray &) {
-            run(systemctl, {"--user", "restart", kUnit}, [this, finish](int code, const QByteArray &) {
+    auto restart = [this, systemctl, finish, plugin] {
+        run(systemctl, {"--user", "enable", kUnit}, [this, systemctl, finish, plugin](int, const QByteArray &) {
+            run(systemctl, {"--user", "restart", kUnit}, [this, finish, plugin](int code, const QByteArray &) {
                 m_running = code == 0;
+                m_graphModulation = code == 0 && !plugin.isEmpty();
                 setError(code == 0 ? QString() : QStringLiteral("failed"));
                 emit changed();
                 finish();
@@ -239,7 +258,10 @@ void SystemEngine::refresh() {
 void SystemEngine::setControls(const QList<QPair<QString, double>> &controls) {
     if (!m_running)
         return;
-    m_queuedProps = dsp::propsArgument(controls);
+    QList<QPair<QString, double>> list = controls;
+    if (!m_graphModulation)
+        list.removeIf([](const QPair<QString, double> &control) { return dsp::isModulationControl(control.first); });
+    m_queuedProps = dsp::propsArgument(list);
     if (!m_controlProcess)
         sendControls();
 }
@@ -267,8 +289,16 @@ void SystemEngine::sendControls() {
 
 void SystemEngine::saveConfig(const QVariantMap &settings) {
     const QString impulse = m_impulse.isEmpty() ? impulsePath(settings) : m_impulse;
-    if (!writeFile(configPath(), dsp::engineConfig(settings, impulse).toUtf8()))
+    const QString plugin = modulationPlugin();
+    if (!writeFile(configPath(), dsp::engineConfig(settings, impulse, plugin).toUtf8())) {
         setError("write-failed");
+        return;
+    }
+    // A graph from before the plugin was installed has nowhere to put
+    // modulation: the first time it is wanted, start one that has.
+    if (m_running && !m_graphModulation && !plugin.isEmpty() && settings.value("modOn").toBool()
+        && settings.value("enabled").toBool() && !m_starting)
+        start(settings);
 }
 
 void SystemEngine::watchOutput() {

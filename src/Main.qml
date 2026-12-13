@@ -75,6 +75,22 @@ ApplicationWindow {
     }
     // Rooms share their scene's name, but a canyon is not a room.
     function roomName(id) { return sceneName(id) }
+    function modName(id) {
+        switch (id) {
+        case "chorus": return qsTr("Chorus")
+        case "flanger": return qsTr("Flanger")
+        case "vibrato": return qsTr("Vibrato")
+        }
+        return id
+    }
+    function modDetail(id) {
+        switch (id) {
+        case "chorus": return qsTr("Thicker and wider, as if more players joined in")
+        case "flanger": return qsTr("A sweeping whoosh, like a jet passing")
+        case "vibrato": return qsTr("The pitch itself wavers")
+        }
+        return ""
+    }
     function eqName(id) {
         void translator.language
         switch (id) {
@@ -142,6 +158,7 @@ ApplicationWindow {
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.toggle("reverbOn") }
     Shortcut { sequence: "E"; enabled: !win.typing; onActivated: backend.toggle("echoOn") }
     Shortcut { sequence: "G"; enabled: !win.typing; onActivated: backend.toggle("eqOn") }
+    Shortcut { sequence: "M"; enabled: !win.typing && backend.modulationAvailable; onActivated: backend.toggle("modOn") }
     Shortcut { sequence: "]"; enabled: !win.typing; onActivated: backend.nudge("reverbLevel", 5) }
     Shortcut { sequence: "["; enabled: !win.typing; onActivated: backend.nudge("reverbLevel", -5) }
     Shortcut { sequence: "Right"; enabled: !win.typing; onActivated: win.stepScene(1) }
@@ -479,116 +496,197 @@ ApplicationWindow {
                 }
             }
 
-            EffectPanel {
-                id: eq
-                objectName: "eqPanel"
-                title: qsTr("Equalizer")
-                glyph: Oma.glyphs.eq
-                switchKey: "eqOn"
+            // Modulation and the equalizer share the bottom row: the one a
+            // column of sliders, the other a row of them.
+            RowLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                spacing: 14
 
-                tools: [
-                    OmaDropdown {
-                        id: eqBox
-                        objectName: "eqPreset"
-                        Layout.preferredWidth: 170
-                        model: backend.eqPresets.map(id => ({ value: id, text: win.eqName(id) }))
-                        textRole: "text"
-                        valueRole: "value"
-                        currentIndex: backend.eqPresets.indexOf(win.settings.eqPreset)
-                        displayText: win.eqName(win.settings.eqPreset)
-                        onActivated: backend.applyEqPreset(currentValue)
-                    },
-                    Item { Layout.fillWidth: true },
-                    OmaButton {
-                        objectName: "flatten"
-                        glyph: Oma.glyphs.reset
-                        text: qsTr("Reset")
-                        onClicked: backend.applyEqPreset("flat")
-                    }
-                ]
-
-                // The response the bands add up to, over the sliders that make it.
-                Canvas {
-                    id: curve
-                    objectName: "curve"
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 110
-                    opacity: eq.on ? 1 : 0.45
-                    readonly property real range: 14
-
-                    onPaint: {
-                        const ctx = getContext("2d")
-                        ctx.reset()
-                        const w = width, h = height
-                        const y = d => h / 2 - Math.max(-range, Math.min(range, d)) / range * (h / 2 - 4)
-                        ctx.strokeStyle = Oma.separator
-                        ctx.lineWidth = 1
-                        for (const d of [-12, -6, 0, 6, 12]) {
-                            ctx.globalAlpha = d === 0 ? 1 : 0.5
-                            ctx.beginPath()
-                            ctx.moveTo(0, Math.round(y(d)) + 0.5)
-                            ctx.lineTo(w, Math.round(y(d)) + 0.5)
-                            ctx.stroke()
-                        }
-                        ctx.globalAlpha = 1
-                        const points = backend.eqCurve
-                        if (points.length < 2)
-                            return
-                        const x = i => win.rightToLeft ? w - i / (points.length - 1) * w : i / (points.length - 1) * w
-                        ctx.beginPath()
-                        ctx.moveTo(x(0), y(0))
-                        for (let i = 0; i < points.length; ++i)
-                            ctx.lineTo(x(i), y(points[i]))
-                        ctx.lineTo(x(points.length - 1), y(0))
-                        ctx.closePath()
-                        ctx.fillStyle = Oma.selectedFill
-                        ctx.fill()
-                        ctx.beginPath()
-                        for (let i = 0; i < points.length; ++i)
-                            i === 0 ? ctx.moveTo(x(i), y(points[i])) : ctx.lineTo(x(i), y(points[i]))
-                        ctx.strokeStyle = theme.foreground
-                        ctx.lineWidth = 2
-                        ctx.stroke()
-                    }
-
-                    Connections {
-                        target: backend
-                        function onSettingsChanged() { curve.requestPaint() }
-                    }
-                    Connections {
-                        target: theme
-                        function onChanged() { curve.requestPaint() }
-                    }
-                    onWidthChanged: requestPaint()
-                    onHeightChanged: requestPaint()
-                }
-
-                RowLayout {
+                EffectPanel {
+                    id: modulation
+                    objectName: "modPanel"
+                    title: qsTr("Modulation")
+                    glyph: Oma.glyphs.modulation
+                    switchKey: backend.modulationAvailable ? "modOn" : ""
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    spacing: 0
+                    Layout.horizontalStretchFactor: 1
+                    Layout.minimumWidth: 250
+                    readonly property bool flanger: win.settings.modMode === "flanger"
 
-                    Repeater {
-                        model: backend.bandFrequencies
-                        delegate: EqBand {
-                            required property int index
-                            required property real modelData
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            Layout.preferredWidth: 1
-                            band: index
-                            frequency: modelData
-                            active: eq.on
-                            gainText: win.signed(Number(win.settings.eq[index]), 1)
-                            frequencyText: modelData >= 1000 ? qsTr("%1k").arg(win.num(modelData / 1000, 0))
-                                                             : win.num(modelData, 0)
+                    tools: [
+                        OmaDropdown {
+                            id: modBox
+                            objectName: "modMode"
+                            Layout.preferredWidth: 140
+                            enabled: backend.modulationAvailable
+                            model: backend.modulationModes.map(id => ({ value: id, text: win.modName(id) }))
+                            textRole: "text"
+                            valueRole: "value"
+                            currentIndex: backend.modulationModes.indexOf(win.settings.modMode)
+                            displayText: win.modName(win.settings.modMode)
+                            onActivated: index => backend.change("modMode", backend.modulationModes[index])
+                        },
+                        Item { Layout.fillWidth: true }
+                    ]
+
+                    ParamSlider {
+                        Layout.fillWidth: true
+                        visible: backend.modulationAvailable
+                        key: "modRate"; label: qsTr("Rate"); from: 0.05; to: 8; stepSize: 0.05; active: modulation.on
+                        valueText: qsTr("%1 Hz").arg(win.num(win.settings.modRate, 2))
+                    }
+                    ParamSlider {
+                        Layout.fillWidth: true
+                        visible: backend.modulationAvailable
+                        key: "modDepth"; label: qsTr("Depth"); active: modulation.on
+                        valueText: win.percent(win.settings.modDepth)
+                    }
+                    ParamSlider {
+                        Layout.fillWidth: true
+                        visible: backend.modulationAvailable
+                        key: "modMix"; label: qsTr("Mix"); active: modulation.on
+                        valueText: win.percent(win.settings.modMix)
+                    }
+                    // The flanger's resonance means nothing to the others, which
+                    // take how far apart the sides sweep instead.
+                    ParamSlider {
+                        Layout.fillWidth: true
+                        visible: backend.modulationAvailable && modulation.flanger
+                        key: "modFeedback"; label: qsTr("Feedback"); to: 85; active: modulation.on
+                        valueText: win.percent(win.settings.modFeedback)
+                    }
+                    ParamSlider {
+                        Layout.fillWidth: true
+                        visible: backend.modulationAvailable && !modulation.flanger
+                        key: "modSpread"; label: qsTr("Spread"); active: modulation.on
+                        valueText: win.percent(win.settings.modSpread)
+                    }
+                    Item { Layout.fillHeight: true }
+                    Label {
+                        objectName: "modDetail"
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignLeft
+                        text: backend.modulationAvailable ? win.modDetail(win.settings.modMode)
+                                                          : qsTr("The modulation plugin isn't installed. Reinstall Soundstage to add it.")
+                        color: backend.modulationAvailable ? Oma.dim : theme.colors.red
+                        font.pixelSize: Oma.caption
+                        wrapMode: Text.Wrap
+                    }
+                }
+
+                EffectPanel {
+                    id: eq
+                    objectName: "eqPanel"
+                    title: qsTr("Equalizer")
+                    glyph: Oma.glyphs.eq
+                    switchKey: "eqOn"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.horizontalStretchFactor: 4
+
+                    tools: [
+                        OmaDropdown {
+                            id: eqBox
+                            objectName: "eqPreset"
+                            Layout.preferredWidth: 170
+                            model: backend.eqPresets.map(id => ({ value: id, text: win.eqName(id) }))
+                            textRole: "text"
+                            valueRole: "value"
+                            currentIndex: backend.eqPresets.indexOf(win.settings.eqPreset)
+                            displayText: win.eqName(win.settings.eqPreset)
+                            onActivated: backend.applyEqPreset(currentValue)
+                        },
+                        Item { Layout.fillWidth: true },
+                        OmaButton {
+                            objectName: "flatten"
+                            glyph: Oma.glyphs.reset
+                            text: qsTr("Reset")
+                            onClicked: backend.applyEqPreset("flat")
+                        }
+                    ]
+
+                    // The response the bands add up to, over the sliders that make it.
+                    Canvas {
+                        id: curve
+                        objectName: "curve"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 110
+                        opacity: eq.on ? 1 : 0.45
+                        readonly property real range: 14
+
+                        onPaint: {
+                            const ctx = getContext("2d")
+                            ctx.reset()
+                            const w = width, h = height
+                            const y = d => h / 2 - Math.max(-range, Math.min(range, d)) / range * (h / 2 - 4)
+                            ctx.strokeStyle = Oma.separator
+                            ctx.lineWidth = 1
+                            for (const d of [-12, -6, 0, 6, 12]) {
+                                ctx.globalAlpha = d === 0 ? 1 : 0.5
+                                ctx.beginPath()
+                                ctx.moveTo(0, Math.round(y(d)) + 0.5)
+                                ctx.lineTo(w, Math.round(y(d)) + 0.5)
+                                ctx.stroke()
+                            }
+                            ctx.globalAlpha = 1
+                            const points = backend.eqCurve
+                            if (points.length < 2)
+                                return
+                            const x = i => win.rightToLeft ? w - i / (points.length - 1) * w : i / (points.length - 1) * w
+                            ctx.beginPath()
+                            ctx.moveTo(x(0), y(0))
+                            for (let i = 0; i < points.length; ++i)
+                                ctx.lineTo(x(i), y(points[i]))
+                            ctx.lineTo(x(points.length - 1), y(0))
+                            ctx.closePath()
+                            ctx.fillStyle = Oma.selectedFill
+                            ctx.fill()
+                            ctx.beginPath()
+                            for (let i = 0; i < points.length; ++i)
+                                i === 0 ? ctx.moveTo(x(i), y(points[i])) : ctx.lineTo(x(i), y(points[i]))
+                            ctx.strokeStyle = theme.foreground
+                            ctx.lineWidth = 2
+                            ctx.stroke()
+                        }
+
+                        Connections {
+                            target: backend
+                            function onSettingsChanged() { curve.requestPaint() }
+                        }
+                        Connections {
+                            target: theme
+                            function onChanged() { curve.requestPaint() }
+                        }
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 0
+
+                        Repeater {
+                            model: backend.bandFrequencies
+                            delegate: EqBand {
+                                required property int index
+                                required property real modelData
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                Layout.preferredWidth: 1
+                                band: index
+                                frequency: modelData
+                                active: eq.on
+                                gainText: win.signed(Number(win.settings.eq[index]), 1)
+                                frequencyText: modelData >= 1000 ? qsTr("%1k").arg(win.num(modelData / 1000, 0))
+                                                                 : win.num(modelData, 0)
+                            }
                         }
                     }
                 }
-            }
-        }
+            }        }
     }
 
     Popup {
@@ -623,6 +721,7 @@ ApplicationWindow {
                     { keys: "R", action: qsTr("Reverb on or off") },
                     { keys: "E", action: qsTr("Echo on or off") },
                     { keys: "G", action: qsTr("Equalizer on or off") },
+                    { keys: "M", action: qsTr("Modulation on or off") },
                     { keys: "Ctrl+S", action: qsTr("Save the sound as a preset") },
                     { keys: "Ctrl+Z", action: qsTr("Undo") },
                     { keys: "Ctrl+Shift+Z", action: qsTr("Redo") },

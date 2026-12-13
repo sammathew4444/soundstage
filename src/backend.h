@@ -25,6 +25,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY engineChanged)
     Q_PROPERTY(QString error READ error NOTIFY engineChanged)
     Q_PROPERTY(QString output READ output NOTIFY engineChanged)
+    Q_PROPERTY(bool modulationAvailable READ modulationAvailable NOTIFY engineChanged)
+    Q_PROPERTY(QStringList modulationModes READ modulationModes CONSTANT)
     Q_PROPERTY(QStringList presets READ presets NOTIFY presetsChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
@@ -49,6 +51,8 @@ public:
     bool busy() const;
     QString error() const;
     QString output() const;
+    bool modulationAvailable() const;
+    QStringList modulationModes() const;
     QStringList presets() const { return m_presets.keys(); }
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }

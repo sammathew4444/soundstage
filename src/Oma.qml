@@ -92,7 +92,7 @@ QtObject {
 
     // Material Design icons from the Nerd Font the shell uses.
     readonly property var glyphs: ({
-        app: "\u{F05C5}", reverb: "\u{F05C5}", echo: "\u{F0456}", output: "\u{F057E}", eq: "\u{F0EA2}",
+        app: "\u{F05C5}", reverb: "\u{F05C5}", echo: "\u{F0456}", modulation: "\u{F147D}", output: "\u{F057E}", eq: "\u{F0EA2}",
         save: "\u{F0818}", compare: "\u{F07C5}", reset: "\u{F099B}", chevron: "\u{F0140}",
         studio: "\u{F0370}", living: "\u{F04B9}", club: "\u{F1056}", bigroom: "\u{F0F81}", hall: "\u{F050D}",
         arena: "\u{F0FF9}", cathedral: "\u{F0144}", plate: "\u{F095B}", canyon: "\u{F02F5}", preset: "\u{F075A}"

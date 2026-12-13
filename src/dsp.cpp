@@ -14,7 +14,7 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-const QStringList kSwitches = {"enabled", "reverbOn", "echoOn", "eqOn", "autoHeadroom"};
+const QStringList kSwitches = {"enabled", "reverbOn", "echoOn", "eqOn", "modOn", "autoHeadroom"};
 
 double dbToGain(double db) { return std::pow(10.0, db / 20.0); }
 
@@ -68,6 +68,11 @@ const QList<Param> &params() {
         {"echoLevel", 0, 100, 30, false},
         {"width", 0, 200, 115, false},
         {"outputGain", -24, 12, 0, false},
+        {"modRate", 0.05, 8, 0.6, false},
+        {"modDepth", 0, 100, 50, false},
+        {"modMix", 0, 100, 50, false},
+        {"modFeedback", 0, 85, 50, false},
+        {"modSpread", 0, 100, 70, false},
     };
     return list;
 }
@@ -198,6 +203,8 @@ QVariantMap defaults() {
     map["room"] = "hall";
     map["scene"] = "hall";
     map["eqPreset"] = "flat";
+    map["modOn"] = false;
+    map["modMode"] = "chorus";
     QVariantList flat;
     for (int i = 0; i < kBands; ++i)
         flat << 0.0;
@@ -218,6 +225,8 @@ QVariantMap normalized(const QVariantMap &settings) {
             map[key] = settings.value(key).toBool();
     if (room(settings.value("room").toString()))
         map["room"] = settings.value("room").toString();
+    if (modulationModes().contains(settings.value("modMode").toString()))
+        map["modMode"] = settings.value("modMode").toString();
     for (const QString &key : {QStringLiteral("scene"), QStringLiteral("eqPreset")})
         if (settings.contains(key))
             map[key] = settings.value(key).toString();
@@ -286,7 +295,10 @@ double headroomDb(const QVariantMap &s) {
     const double echo = s.value("echoOn").toBool() ? fader(s.value("echoLevel").toDouble()) / (1.0 - feedback) : 0.0;
     // Reverb and echo arrive after the sound they come from, so they add to
     // its peaks by about half their level.
-    const double level = dry * std::max(1.0, (1 + width) / 2) + 0.5 * wet + 0.5 * echo;
+    // Chorus and flanger add their copies over the sound; vibrato replaces it.
+    const bool adds = s.value("modOn").toBool() && s.value("modMode").toString() != "vibrato";
+    const double modulation = adds ? 0.5 * s.value("modMix").toDouble() / 100.0 : 0.0;
+    const double level = dry * std::max(1.0, (1 + width) / 2) + 0.5 * wet + 0.5 * echo + modulation;
     const double mix = level > 1.0 ? 20.0 * std::log10(level) : 0.0;
     return -(boost + mix);
 }
@@ -307,6 +319,18 @@ QList<QPair<QString, double>> controls(const QVariantMap &s, bool bypass) {
             list << qMakePair(QStringLiteral("eq%1%2:Gain").arg(side).arg(i + 1), eq ? gains[i] : 0.0);
         list << qMakePair(QStringLiteral("out%1:Gain 1").arg(side), m.output);
     }
+    // Off or bypassed, the mix is zero, where the plugin passes the sound
+    // through untouched. The bass stays out of a chorus; a flanger sweeps
+    // more of the sound.
+    const QString mode = s.value("modMode").toString();
+    const bool modulating = s.value("modOn").toBool() && !bypass;
+    list << qMakePair(QStringLiteral("mod:Mode"), double(std::max<qsizetype>(0, modulationModes().indexOf(mode))))
+         << qMakePair(QStringLiteral("mod:Rate (Hz)"), s.value("modRate").toDouble())
+         << qMakePair(QStringLiteral("mod:Depth"), s.value("modDepth").toDouble() / 100.0)
+         << qMakePair(QStringLiteral("mod:Mix"), modulating ? s.value("modMix").toDouble() / 100.0 : 0.0)
+         << qMakePair(QStringLiteral("mod:Feedback"), s.value("modFeedback").toDouble() / 100.0)
+         << qMakePair(QStringLiteral("mod:Spread"), s.value("modSpread").toDouble() / 100.0)
+         << qMakePair(QStringLiteral("mod:Low cut (Hz)"), mode == "flanger" ? 60.0 : 200.0);
     list << qMakePair(QStringLiteral("preDelay:Delay (s)"), s.value("preDelay").toDouble() / 1000.0)
          << qMakePair(QStringLiteral("revHigh:Freq"), s.value("reverbTone").toDouble())
          << qMakePair(QStringLiteral("revLow:Freq"), s.value("reverbLowCut").toDouble());
@@ -454,7 +478,14 @@ QByteArray wav(const QVector<float> &interleaved, int channels, int rate) {
     return out;
 }
 
-QString engineConfig(const QVariantMap &s, const QString &impulsePath) {
+const QStringList &modulationModes() {
+    static const QStringList modes{"chorus", "flanger", "vibrato"};
+    return modes;
+}
+
+bool isModulationControl(const QString &name) { return name.startsWith(QLatin1String("mod:")); }
+
+QString engineConfig(const QVariantMap &s, const QString &impulsePath, const QString &modulationPlugin) {
     QHash<QString, double> initial;
     for (const auto &[name, value] : controls(s))
         initial[name] = value;
@@ -475,10 +506,24 @@ QString engineConfig(const QVariantMap &s, const QString &impulsePath) {
         links << QStringLiteral("          { output = \"%1\" input = \"%2\" }").arg(from, to);
     };
 
-    // The reverb listens to both channels summed, then plays a decorrelated
-    // impulse into each side, which is what makes it sound wide.
+    // Modulation comes first, the way a chorus pedal sits before the room, so
+    // the reverb and echo carry it too. Everything after takes its sound
+    // from `source`.
     node("inL", "copy");
     node("inR", "copy");
+    QHash<QString, QString> source{{"L", "inL:Out"}, {"R", "inR:Out"}};
+    if (!modulationPlugin.isEmpty()) {
+        QString plugin = modulationPlugin;
+        plugin.replace('\\', "\\\\").replace('"', "\\\"");
+        nodes << QStringLiteral("          { type = ladspa name = mod plugin = \"%1\" label = soundstage_modulation %2 }")
+                     .arg(plugin, control("mod", {"Mode", "Rate (Hz)", "Depth", "Mix", "Feedback", "Spread", "Low cut (Hz)"}));
+        link("inL:Out", "mod:In L");
+        link("inR:Out", "mod:In R");
+        source = {{"L", "mod:Out L"}, {"R", "mod:Out R"}};
+    }
+
+    // The reverb listens to both channels summed, then plays a decorrelated
+    // impulse into each side, which is what makes it sound wide.
     node("revIn", "mixer", "control = { \"Gain 1\" = 0.5 \"Gain 2\" = 0.5 }");
     node("preDelay", "delay", "config = { \"max-delay\" = 0.5 } " + control("preDelay", {"Delay (s)"}));
     node("revLow", "bq_highpass", "control = { \"Freq\" = " + number(initial.value("revLow:Freq")) + " \"Q\" = 0.707 }");
@@ -486,8 +531,8 @@ QString engineConfig(const QVariantMap &s, const QString &impulsePath) {
     for (int ch = 0; ch < 2; ++ch)
         node(ch ? "convR" : "convL", "convolver",
              QStringLiteral("config = { filename = \"%1\" channel = %2 gain = 1.0 }").arg(path).arg(ch));
-    link("inL:Out", "revIn:In 1");
-    link("inR:Out", "revIn:In 2");
+    link(source["L"], "revIn:In 1");
+    link(source["R"], "revIn:In 2");
     link("revIn:Out", "preDelay:In");
     link("preDelay:Out", "revLow:In");
     link("revLow:Out", "revHigh:In");
@@ -500,10 +545,10 @@ QString engineConfig(const QVariantMap &s, const QString &impulsePath) {
         node(echo, "delay", "config = { \"max-delay\" = 2.0 } " + control(echo, {"Delay (s)", "Feedback"}));
         node(tone, "bq_lowpass", "control = { \"Freq\" = 5000.0 \"Q\" = 0.707 }");
         node(mix, "mixer", control(mix, {"Gain 1", "Gain 2", "Gain 3", "Gain 4", "Gain 5"}));
-        link("in" + side + ":Out", echo + ":In");
+        link(source[side], echo + ":In");
         link(echo + ":Out", tone + ":In");
-        link("in" + side + ":Out", mix + ":In 1");
-        link("in" + other + ":Out", mix + ":In 2");
+        link(source[side], mix + ":In 1");
+        link(source[other], mix + ":In 2");
         link("conv" + side + ":Out", mix + ":In 3");
         link("conv" + other + ":Out", mix + ":In 4");
         link(tone + ":Out", mix + ":In 5");

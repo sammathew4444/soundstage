@@ -9,6 +9,7 @@ Room effects and an equalizer for everything your computer plays. Pick a concert
 - **Scenes**: Studio, Living room, Club, Big room, Concert hall, Live arena, Cathedral, Plate and Canyon, each a room with its own reverb, early reflections and stereo image. Live arena adds the slap echoes off a far wall.
 - **Reverb**: amount, the original sound's level, pre-delay, size, decay, damping, brightness, low cut and spread.
 - **Echo**: a repeating echo with time, repeats and level.
+- **Modulation**: chorus (thicker and wider, as if more players joined in), flanger (a sweeping whoosh) or vibrato (the pitch itself wavers), with rate, depth, mix, and spread or feedback. Chorus leaves the bass and kick alone. It sits before the room, so the reverb and echo carry it too, and it rides on top of whichever scene is playing.
 - **Output**: stereo width (from mono to extra wide), volume, and *Prevent clipping*, which lowers the output by as much as the equalizer and effects add.
 - **Equalizer**: ten bands from 31 Hz to 16 kHz, ±12 dB, with presets (Bass boost, Vocal, Loudness, Rock, Late night, Podcast and more) and a curve of the response they add up to. Double-click a band to set it back to 0.
 - **Hear original** (B) switches the effects out without a gap, to compare.
@@ -23,7 +24,7 @@ The effects keep playing after you close the window, and come back when you log 
 
 Soundstage writes a [PipeWire filter-chain](https://docs.pipewire.org/page_module_filter_chain.html) graph and runs it as a systemd user service, `soundstage-engine.service`, which starts and stops with PipeWire. The graph is a WirePlumber *smart filter*: WirePlumber puts it in front of whatever output is the default, so nothing has to be rerouted and the default device never changes.
 
-Inside the graph, each scene's reverb is a stereo impulse response Soundstage synthesizes (early reflections, a darkening tail, distinct echoes for the arena) and plays through PipeWire's convolver. The echo is a feedback delay, and the equalizer is ten peaking biquads a side. Every slider changes the running graph in place with `pw-cli`, with no gap in the sound; only a new room, size, decay or damping restarts it, for a fraction of a second.
+Inside the graph, each scene's reverb is a stereo impulse response Soundstage synthesizes (early reflections, a darkening tail, distinct echoes for the arena) and plays through PipeWire's convolver. The echo is a feedback delay, and the equalizer is ten peaking biquads a side. Modulation is Soundstage's own LADSPA plugin (`ladspa/`, installed in `lib/soundstage/`), a delay line swept by slow oscillators and read between samples; it costs about half a percent of one core while it plays, and with its mix at zero it passes the sound through untouched. Every slider changes the running graph in place with `pw-cli`, with no gap in the sound; only a new room, size, decay or damping restarts it, for a fraction of a second.
 
 Files:
 
@@ -46,6 +47,7 @@ Files:
 | R | Reverb on or off |
 | E | Echo on or off |
 | G | Equalizer on or off |
+| M | Modulation on or off |
 | Ctrl+S | Save the sound as a preset |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
 | ? | Show the shortcuts |
@@ -60,6 +62,7 @@ soundstage on                  # start the effects
 soundstage scene arena         # switch scene
 soundstage set reverbLevel 30  # change one setting
 soundstage eq bass             # equalizer preset
+soundstage mod chorus          # or flanger, vibrato, off
 soundstage preset "Night drive"
 soundstage status --json
 soundstage off

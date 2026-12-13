@@ -20,7 +20,7 @@ const QStringList kSceneKeys = {"room",       "size",       "decay",        "dam
                                 "dryLevel",   "preDelay",   "reverbTone",   "reverbLowCut", "reverbWidth",
                                 "echoTime",   "echoFeedback", "echoLevel", "width",        "reverbOn",
                                 "echoOn"};
-const QStringList kSwitches = {"reverbOn", "echoOn", "eqOn", "autoHeadroom"};
+const QStringList kSwitches = {"reverbOn", "echoOn", "eqOn", "modOn", "autoHeadroom"};
 
 QByteArray readAll(const QString &path) {
     QFile file(path);
@@ -64,6 +64,8 @@ bool Backend::running() const { return m_engine->running(); }
 bool Backend::busy() const { return m_engine->busy(); }
 QString Backend::error() const { return m_engine->error(); }
 QString Backend::output() const { return m_engine->output(); }
+bool Backend::modulationAvailable() const { return m_engine->modulationAvailable(); }
+QStringList Backend::modulationModes() const { return dsp::modulationModes(); }
 
 QVariantList Backend::eqCurve() const {
     const QVector<double> gains = dsp::eqGains(m_settings);
@@ -132,6 +134,8 @@ void Backend::set(const QString &key, const QVariant &value) {
         next[key] = value.toDouble();
     } else if (kSwitches.contains(key)) {
         next[key] = value.toBool();
+    } else if (key == "modMode" && dsp::modulationModes().contains(value.toString())) {
+        next[key] = value.toString();
     } else {
         return;
     }

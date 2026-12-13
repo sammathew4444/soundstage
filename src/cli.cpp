@@ -30,6 +30,7 @@ Room effects and an equalizer for everything this computer plays.
   preset <name>         Switch to a saved preset
   eq <preset>           Set the equalizer: flat, bass, treble, vocal, loudness,
                         rock, electronic, acoustic, night or podcast
+  mod <mode>            Modulation: chorus, flanger or vibrato, or off
   set <setting> <value> Change one setting, such as reverbLevel 40
   settings [--json]     Show every setting and its range
   config                Print the PipeWire graph the engine runs
@@ -163,6 +164,20 @@ int run(int argc, char **argv) {
         return finish();
     }
 
+    if (command == "mod") {
+        const QString mode = args.value(1);
+        if (mode != "off" && !dsp::modulationModes().contains(mode))
+            return fail("mod takes " + dsp::modulationModes().join(", ") + " or off");
+        if (mode != "off" && !engine.modulationAvailable())
+            return fail("the modulation plugin is not installed");
+        engine.refresh();
+        settle();
+        if (mode != "off")
+            backend.set("modMode", mode);
+        backend.change("modOn", mode != "off");
+        return finish();
+    }
+
     if (command == "set") {
         if (args.size() != 3)
             return fail("set needs a setting and a value, such as: set reverbLevel 40");
@@ -185,7 +200,11 @@ int run(int argc, char **argv) {
             if (!number)
                 return fail(key + " takes a number");
             backend.change(key, n);
-        } else if (QStringList{"reverbOn", "echoOn", "eqOn", "autoHeadroom"}.contains(key)) {
+        } else if (key == "modMode") {
+            if (!dsp::modulationModes().contains(value))
+                return fail("modMode takes " + dsp::modulationModes().join(", "));
+            backend.change(key, value);
+        } else if (QStringList{"reverbOn", "echoOn", "eqOn", "modOn", "autoHeadroom"}.contains(key)) {
             if (value != "true" && value != "false")
                 return fail(key + " takes true or false");
             backend.change(key, value == "true");
@@ -200,9 +219,11 @@ int run(int argc, char **argv) {
         QJsonObject o;
         for (const dsp::Param &p : dsp::params())
             o[p.key] = QJsonObject{{"value", s.value(p.key).toDouble()}, {"min", p.min}, {"max", p.max}};
-        for (const char *key : {"reverbOn", "echoOn", "eqOn", "autoHeadroom", "enabled"})
+        for (const char *key : {"reverbOn", "echoOn", "eqOn", "modOn", "autoHeadroom", "enabled"})
             o[key] = s.value(key).toBool();
         o["room"] = s.value("room").toString();
+        o["modMode"] = s.value("modMode").toString();
+        o["modModes"] = QJsonArray::fromStringList(dsp::modulationModes());
         o["rooms"] = QJsonArray::fromStringList(backend.rooms());
         QJsonArray eq;
         for (double g : dsp::eqGains(s))
@@ -213,9 +234,10 @@ int run(int argc, char **argv) {
         } else {
             for (const dsp::Param &p : dsp::params())
                 out(QStringLiteral("%1 = %2  (%3 to %4)").arg(p.key).arg(s.value(p.key).toDouble()).arg(p.min).arg(p.max));
-            for (const char *key : {"reverbOn", "echoOn", "eqOn", "autoHeadroom"})
+            for (const char *key : {"reverbOn", "echoOn", "eqOn", "modOn", "autoHeadroom"})
                 out(QStringLiteral("%1 = %2").arg(key, s.value(key).toBool() ? "true" : "false"));
             out("room = " + s.value("room").toString() + "  (" + backend.rooms().join(", ") + ")");
+            out("modMode = " + s.value("modMode").toString() + "  (" + dsp::modulationModes().join(", ") + ")");
             QStringList bands;
             for (int i = 0; i < dsp::kBands; ++i)
                 bands << QStringLiteral("eq%1 = %2").arg(i + 1).arg(dsp::eqGains(s)[i]);
@@ -225,7 +247,7 @@ int run(int argc, char **argv) {
     }
 
     if (command == "config") {
-        std::fputs(qPrintable(dsp::engineConfig(backend.settings(), engine.impulsePath(backend.settings()))), stdout);
+        std::fputs(qPrintable(dsp::engineConfig(backend.settings(), engine.impulsePath(backend.settings()), engine.modulationPlugin())), stdout);
         return 0;
     }
 

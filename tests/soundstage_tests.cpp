@@ -16,9 +16,14 @@
 #include <QSignalSpy>
 #include <QtTest>
 #include <cmath>
+#include <cstring>
+#include <dlfcn.h>
+#include <QElapsedTimer>
+#include <QRandomGenerator>
 
 #include "backend.h"
 #include "dsp.h"
+#include "modulation.h"
 #include "engine.h"
 #include "theme.h"
 #include "translator.h"
@@ -299,7 +304,7 @@ private slots:
         QCOMPARE(config.count("input = \"eqL"), dsp::kBands);
         // Every node a link names exists.
         static const QRegularExpression linked("(?:output|input) = \"([A-Za-z0-9]+):");
-        static const QRegularExpression named("name = ([A-Za-z0-9]+) label");
+        static const QRegularExpression named("name = ([A-Za-z0-9]+) (?:label|plugin)");
         QSet<QString> nodes;
         for (auto it = named.globalMatch(config); it.hasNext();)
             nodes << it.next().captured(1);
@@ -309,6 +314,280 @@ private slots:
         }
         // The config never takes the locale's decimal comma.
         QVERIFY(config.contains("\"Q\" = 1.41"));
+    }
+
+    void modulationSitsFirstInTheGraph() {
+        // Without the plugin there is no trace of it.
+        const QString plain = dsp::engineConfig(dsp::defaults(), "/tmp/room.wav");
+        QVERIFY(!plain.contains("name = mod") && !plain.contains("mod:"));
+
+        QVariantMap s = dsp::defaults();
+        const QString config = dsp::engineConfig(s, "/tmp/room.wav", "/opt/a \"b\"/mod.so");
+        QVERIFY(config.contains("type = ladspa name = mod plugin = \"/opt/a \\\"b\\\"/mod.so\" label = soundstage_modulation"));
+        QVERIFY(config.contains("{ output = \"inL:Out\" input = \"mod:In L\" }"));
+        // Everything after it hears it: the reverb, the echo and the dry path.
+        QVERIFY(config.contains("{ output = \"mod:Out L\" input = \"revIn:In 1\" }"));
+        QVERIFY(config.contains("{ output = \"mod:Out R\" input = \"echoR:In\" }"));
+        QVERIFY(config.contains("{ output = \"mod:Out L\" input = \"mixR:In 2\" }"));
+        QVERIFY(!config.contains("{ output = \"inL:Out\" input = \"mixL"));
+        static const QRegularExpression linked("(?:output|input) = \"([A-Za-z0-9]+):");
+        static const QRegularExpression named("name = ([A-Za-z0-9]+) (?:label|plugin)");
+        QSet<QString> nodes;
+        for (auto it = named.globalMatch(config); it.hasNext();)
+            nodes << it.next().captured(1);
+        for (auto it = linked.globalMatch(config); it.hasNext();) {
+            const QString node = it.next().captured(1);
+            QVERIFY2(nodes.contains(node), qPrintable(node));
+        }
+    }
+
+    void modulationControlsFollowTheSettings() {
+        auto value = [](const QList<QPair<QString, double>> &list, const QString &name) {
+            for (const auto &[key, v] : list)
+                if (key == name)
+                    return v;
+            return qQNaN();
+        };
+        QVariantMap s = dsp::defaults();
+        // Off, the mix is zero, where the plugin passes the sound through.
+        QCOMPARE(value(dsp::controls(s), "mod:Mix"), 0.0);
+        s["modOn"] = true;
+        s["modMix"] = 60;
+        s["modMode"] = "flanger";
+        QCOMPARE(value(dsp::controls(s), "mod:Mix"), 0.6);
+        QCOMPARE(value(dsp::controls(s), "mod:Mode"), 1.0);
+        QCOMPARE(value(dsp::controls(s), "mod:Low cut (Hz)"), 60.0);
+        QCOMPARE(value(dsp::controls(s, true), "mod:Mix"), 0.0);
+        QVERIFY(dsp::isModulationControl("mod:Rate (Hz)"));
+        QVERIFY(!dsp::isModulationControl("mixL:Gain 1"));
+
+        // A mode it doesn't know falls back to chorus; numbers are clamped.
+        s["modMode"] = "phaser";
+        s["modRate"] = 99;
+        const QVariantMap n = dsp::normalized(s);
+        QCOMPARE(n["modMode"].toString(), QString("chorus"));
+        QCOMPARE(n["modRate"].toDouble(), 8.0);
+
+        // Chorus adds to the peaks and the headroom makes room; vibrato doesn't.
+        QVariantMap quiet = dsp::defaults();
+        quiet["reverbOn"] = false;
+        quiet["width"] = 100;
+        quiet["modOn"] = true;
+        quiet["modMix"] = 100;
+        QVERIFY(dsp::headroomDb(quiet) < -3.0);
+        quiet["modMode"] = "vibrato";
+        QCOMPARE(dsp::headroomDb(quiet), 0.0);
+    }
+
+    void modulationIsASettingNotAScene() {
+        QTemporaryDir dir;
+        FakeEngine engine;
+        Backend backend(&engine, dir.path());
+        backend.applyScene("arena");
+        backend.change("modMode", "vibrato");
+        backend.toggle("modOn");
+        QCOMPARE(backend.settings()["modMode"].toString(), QString("vibrato"));
+        QVERIFY(backend.settings()["modOn"].toBool());
+        // Like the equalizer, it rides on top of whichever room is playing.
+        QCOMPARE(backend.settings()["scene"].toString(), QString("arena"));
+        backend.change("modMode", "phaser");
+        QCOMPARE(backend.settings()["modMode"].toString(), QString("vibrato"));
+        backend.undo();
+        QVERIFY(!backend.settings()["modOn"].toBool());
+    }
+
+    void modulationPassesThroughWhenOff() {
+        dsp::Modulation effect(48000);
+        dsp::Modulation::Settings off;
+        off.mix = 0;
+        QVector<float> l(4096), r(4096);
+        for (int i = 0; i < l.size(); ++i) {
+            l[i] = std::sin(i * 0.031f) * 0.8f;
+            r[i] = std::cos(i * 0.017f) * 0.5f;
+        }
+        const QVector<float> inL = l, inR = r;
+        // In place, the way PipeWire may hand it the buffers.
+        effect.process(l.data(), r.data(), l.data(), r.data(), l.size(), off);
+        QCOMPARE(l, inL);
+        QCOMPARE(r, inR);
+    }
+
+    void chorusLeavesTheBassAlone() {
+        auto change = [](float frequency, int mode) {
+            dsp::Modulation effect(48000);
+            dsp::Modulation::Settings s;
+            s.mode = mode;
+            s.mix = 1;
+            s.depth = 1;
+            const int n = 48000 * 2;
+            QVector<float> l(n), r(n), outL(n), outR(n);
+            for (int i = 0; i < n; ++i)
+                l[i] = r[i] = 0.5f * std::sin(2 * 3.14159265f * frequency * i / 48000);
+            effect.process(l.data(), r.data(), outL.data(), outR.data(), n, s);
+            double in = 0, diff = 0;
+            for (int i = n / 2; i < n; ++i) {
+                in += l[i] * l[i];
+                diff += (outL[i] - l[i]) * (outL[i] - l[i]);
+            }
+            return std::sqrt(diff / in);
+        };
+        // A 1 kHz tone gains a moving copy of itself; a 40 Hz bass barely changes.
+        QVERIFY2(change(1000, dsp::Modulation::Chorus) > 0.3, qPrintable(QString::number(change(1000, 0))));
+        QVERIFY2(change(40, dsp::Modulation::Chorus) < 0.08, qPrintable(QString::number(change(40, 0))));
+    }
+
+    void vibratoBendsThePitch() {
+        dsp::Modulation effect(48000);
+        dsp::Modulation::Settings s;
+        s.mode = dsp::Modulation::Vibrato;
+        s.mix = 1;
+        s.depth = 1;
+        s.rate = 5;
+        s.spread = 0;
+        const int n = 48000 * 2;
+        QVector<float> l(n), r(n);
+        for (int i = 0; i < n; ++i)
+            l[i] = r[i] = std::sin(2 * 3.14159265f * 1000 * i / 48000);
+        effect.process(l.data(), r.data(), l.data(), r.data(), n, s);
+        // The time between upward zero crossings gives the pitch, cycle by cycle.
+        double previous = -1, lowest = 1e9, highest = 0;
+        for (int i = 4800; i < n; ++i) {
+            if (l[i - 1] < 0 && l[i] >= 0) {
+                const double t = i - 1 + l[i - 1] / (l[i - 1] - l[i]);
+                if (previous >= 0) {
+                    const double frequency = 48000 / (t - previous);
+                    lowest = std::min(lowest, frequency);
+                    highest = std::max(highest, frequency);
+                }
+                previous = t;
+            }
+        }
+        // About a semitone either way at full depth: clearly heard, still musical.
+        QVERIFY2(lowest < 975 && highest > 1025, qPrintable(QStringLiteral("%1 to %2 Hz").arg(lowest).arg(highest)));
+        QVERIFY2(lowest > 900 && highest < 1100, qPrintable(QStringLiteral("%1 to %2 Hz").arg(lowest).arg(highest)));
+    }
+
+    void flangerStaysBounded() {
+        dsp::Modulation effect(48000);
+        dsp::Modulation::Settings s;
+        s.mode = dsp::Modulation::Flanger;
+        s.mix = 1;
+        s.depth = 1;
+        s.feedback = 0.85f;
+        s.rate = 0.3f;
+        QRandomGenerator random(7);
+        const int n = 48000 * 10;
+        QVector<float> l(n), r(n);
+        for (int i = 0; i < n; ++i) {
+            l[i] = float(random.generateDouble() * 2 - 1) * 0.5f;
+            r[i] = float(random.generateDouble() * 2 - 1) * 0.5f;
+        }
+        effect.process(l.data(), r.data(), l.data(), r.data(), n, s);
+        float peak = 0;
+        for (int i = 0; i < n; ++i) {
+            QVERIFY(std::isfinite(l[i]) && std::isfinite(r[i]));
+            peak = std::max({peak, std::fabs(l[i]), std::fabs(r[i])});
+        }
+        QVERIFY2(peak < 2.5f, qPrintable(QString::number(peak)));
+    }
+
+    void modulationChangesDontClick() {
+        // A low tone moves at most 0.013 a sample. Switching modes and turning
+        // the effect on and off mid-tone must not jump much further than that.
+        dsp::Modulation effect(48000);
+        dsp::Modulation::Settings s;
+        const int block = 256, blocks = 48000 * 4 / block;
+        float last = 0, worst = 0;
+        long t = 0;
+        for (int b = 0; b < blocks; ++b) {
+            s.mode = (b / 40) % 3;
+            s.mix = (b / 25) % 2 ? 1.0f : 0.0f;
+            s.depth = (b / 33) % 2 ? 1.0f : 0.2f;
+            float l[block], r[block];
+            for (int i = 0; i < block; ++i, ++t)
+                l[i] = r[i] = 0.5f * std::sin(2 * 3.14159265f * 200 * t / 48000);
+            effect.process(l, r, l, r, block, s);
+            for (int i = 0; i < block; ++i) {
+                if (b || i)
+                    worst = std::max(worst, std::fabs(l[i] - last));
+                last = l[i];
+            }
+        }
+        QVERIFY2(worst < 0.05f, qPrintable(QString::number(worst)));
+    }
+
+    void modulationKeepsUpWithRealTime() {
+        // A minute of stereo sound, in PipeWire-sized blocks, in the mode
+        // that does the most work.
+        dsp::Modulation effect(48000);
+        dsp::Modulation::Settings s;
+        s.mix = 0.5f;
+        const int block = 256, blocks = 48000 * 60 / block;
+        std::vector<float> l(block), r(block), outL(block), outR(block);
+        for (int i = 0; i < block; ++i)
+            l[i] = r[i] = std::sin(i * 0.1f);
+        QElapsedTimer timer;
+        timer.start();
+        for (int b = 0; b < blocks; ++b)
+            effect.process(l.data(), r.data(), outL.data(), outR.data(), block, s);
+        const double share = timer.nsecsElapsed() / 1e9 / 60.0;
+        qInfo("chorus: %.3f%% of one core", share * 100);
+        // Real time is 100%; even a slow machine should stay far below 2%.
+        QVERIFY2(share < 0.02, qPrintable(QString::number(share)));
+    }
+
+    void pluginLoadsTheWayPipeWireLoadsIt() {
+        void *library = dlopen(SOUNDSTAGE_MODULATION_PLUGIN, RTLD_NOW | RTLD_LOCAL);
+        QVERIFY2(library, dlerror());
+        struct Descriptor {
+            unsigned long id;
+            const char *label;
+            int properties;
+            const char *name, *maker, *copyright;
+            unsigned long portCount;
+            const int *ports;
+            const char *const *names;
+            const void *hints;
+            void *data;
+            void *(*instantiate)(const Descriptor *, unsigned long);
+            void (*connect)(void *, unsigned long, float *);
+            void (*activate)(void *);
+            void (*run)(void *, unsigned long);
+            void *runAdding, *setGain, *deactivate;
+            void (*cleanup)(void *);
+        };
+        using Entry = const Descriptor *(*)(unsigned long);
+        auto entry = reinterpret_cast<Entry>(dlsym(library, "ladspa_descriptor"));
+        QVERIFY(entry);
+        const Descriptor *d = entry(0);
+        QVERIFY(d && !entry(1));
+        QCOMPARE(QString(d->label), QString("soundstage_modulation"));
+        QStringList names;
+        for (unsigned long i = 0; i < d->portCount; ++i)
+            names << d->names[i];
+        // The names the engine's config and pw-cli use.
+        for (const char *name : {"In L", "In R", "Out L", "Out R", "Mode", "Rate (Hz)", "Depth", "Mix", "Feedback",
+                                    "Spread", "Low cut (Hz)"})
+            QVERIFY2(names.contains(name), qPrintable(name));
+
+        void *instance = d->instantiate(d, 48000);
+        QVERIFY(instance);
+        float in[2][512], out[2][512], controls[7] = {0, 0.6f, 0.5f, 0, 0.5f, 0.7f, 200};
+        for (int i = 0; i < 512; ++i)
+            in[0][i] = in[1][i] = std::sin(i * 0.05f);
+        for (unsigned long i = 0; i < 4; ++i)
+            d->connect(instance, i, i < 2 ? in[i] : out[i - 2]);
+        for (unsigned long i = 0; i < 7; ++i)
+            d->connect(instance, 4 + i, &controls[i]);
+        d->activate(instance);
+        d->run(instance, 512);
+        QCOMPARE(std::memcmp(in, out, sizeof in), 0);
+        controls[3] = 1; // the mix: now it changes the sound
+        for (int k = 0; k < 20; ++k)
+            d->run(instance, 512);
+        QVERIFY(std::memcmp(in, out, sizeof in) != 0);
+        d->cleanup(instance);
+        dlclose(library);
     }
 
     void impulsesAreRepeatableAndLevel() {

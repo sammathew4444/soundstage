@@ -38,8 +38,10 @@ const QList<Param> &params();
 const Param *param(const QString &key);
 
 // Settings are a flat map: the numbers above, the switches (enabled, reverbOn,
-// echoOn, eqOn, autoHeadroom), the room, the scene and EQ preset ids, and
-// eq, a list of ten gains in dB.
+// echoOn, eqOn, modOn, autoHeadroom), the room, the scene and EQ preset ids,
+// the modulation mode, and eq, a list of ten gains in dB.
+// Modulation's modes, in the order the plugin numbers them.
+const QStringList &modulationModes();
 QVariantMap defaults();
 // Fills in what's missing and clamps what's out of range, so a hand-edited or
 // older settings file can't put the graph somewhere it can't go.
@@ -99,8 +101,12 @@ QVector<float> impulse(const QVariantMap &settings);
 QByteArray wav(const QVector<float> &interleaved, int channels, int rate);
 
 // The whole `pipewire -c` config for the engine: a smart filter sink that
-// WirePlumber puts in front of whichever output is the default.
-QString engineConfig(const QVariantMap &settings, const QString &impulsePath);
+// WirePlumber puts in front of whichever output is the default. With no
+// modulation plugin the graph leaves it out, and its controls with it.
+QString engineConfig(const QVariantMap &settings, const QString &impulsePath,
+                     const QString &modulationPlugin = QString());
+// The modulation plugin's controls, which only a graph that has it accepts.
+bool isModulationControl(const QString &name);
 
 // The equalizer's response in dB at each frequency, as the graph computes it.
 double eqResponseDb(const QVector<double> &gains, double frequency, double rate = 48000);

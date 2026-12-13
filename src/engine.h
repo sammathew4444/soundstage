@@ -41,6 +41,8 @@ public:
     virtual QString error() const = 0;
     // The device the sound ends up on: the default output's description.
     virtual QString output() const = 0;
+    // Whether the chorus, flanger and vibrato plugin is installed.
+    virtual bool modulationAvailable() const { return true; }
 
 signals:
     void changed();
@@ -68,6 +70,13 @@ public:
     bool busy() const override { return m_pending > 0; }
     QString error() const override { return m_error; }
     QString output() const override { return m_output; }
+    bool modulationAvailable() const override { return !modulationPlugin().isEmpty(); }
+
+    // The modulation plugin: beside the app when it runs from its build
+    // folder, else where it is installed beside it. Empty when there is none.
+    QString modulationPlugin() const;
+    // The tests point it at a file of their own, or at none.
+    void setModulationPlugin(const QString &path) { m_plugin = path; m_pluginSet = true; }
 
     // Follows the default output from PipeWire's metadata as it changes.
     void watchOutput();
@@ -95,6 +104,11 @@ private:
     QString m_error;
     QString m_output;
     QString m_impulse;
+    QString m_plugin;
+    bool m_pluginSet = false;
+    // Whether the graph the service runs has the modulation node; one from an
+    // older Soundstage doesn't, and takes no modulation controls.
+    bool m_graphModulation = false;
     int m_pending = 0;
     std::unique_ptr<QEventLoopLocker> m_locker;
 
