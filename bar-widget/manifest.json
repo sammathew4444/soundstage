@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "sam.soundstage",
+  "name": "Soundstage",
+  "version": "1.0.0",
+  "author": "sam",
+  "description": "Turn Soundstage's room effects on and off, and pick a scene, from the bar",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Soundstage",
+    "description": "Room effects and equalizer for everything you hear",
+    "category": "Media",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

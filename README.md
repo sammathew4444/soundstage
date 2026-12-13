@@ -66,6 +66,15 @@ soundstage --help
 
 A running window follows these changes as they happen.
 
+## Bar widget
+
+`bar-widget/` is an Omarchy shell plugin that puts Soundstage in the top bar: the icon lights up while the effects run, a left click opens a card with the switch, the scenes, your presets, the reverb amount and the echo and equalizer switches, a right click turns the effects on or off, and the wheel adds or takes away reverb.
+
+```sh
+cp -r bar-widget ~/.config/omarchy/plugins/sam.soundstage
+omarchy bar put sam.soundstage --section right
+```
+
 ## Build
 
 Needs Qt 6 (base, declarative, wayland, svg), CMake, and PipeWire with WirePlumber 0.5 or newer.

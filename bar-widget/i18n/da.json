@@ -1,0 +1,23 @@
+{
+  "tooltip.on": "Soundstage: %1",
+  "tooltip.off": "Soundstage er slået fra",
+  "status.on": "Til · %1",
+  "status.off": "Slået fra. Alt spiller uændret.",
+  "status.custom": "Tilpasset",
+  "scenes": "Scener",
+  "presets": "Dine forvalg",
+  "reverb": "Rumklang",
+  "echo": "Ekko",
+  "equalizer": "Equalizer",
+  "open": "Åbn Soundstage",
+  "missing": "Soundstage er ikke installeret.",
+  "scene.studio": "Studie",
+  "scene.living": "Stue",
+  "scene.club": "Klub",
+  "scene.bigroom": "Stort rum",
+  "scene.hall": "Koncertsal",
+  "scene.arena": "Live-arena",
+  "scene.cathedral": "Katedral",
+  "scene.plate": "Plade",
+  "scene.canyon": "Kløft"
+}

@@ -1,0 +1,23 @@
+{
+  "tooltip.on": "Soundstage: %1",
+  "tooltip.off": "Soundstage is off",
+  "status.on": "On · %1",
+  "status.off": "Off. Everything plays untouched.",
+  "status.custom": "Custom",
+  "scenes": "Scenes",
+  "presets": "Your presets",
+  "reverb": "Reverb",
+  "echo": "Echo",
+  "equalizer": "Equalizer",
+  "open": "Open Soundstage",
+  "missing": "Soundstage isn't installed.",
+  "scene.studio": "Studio",
+  "scene.living": "Living room",
+  "scene.club": "Club",
+  "scene.bigroom": "Big room",
+  "scene.hall": "Concert hall",
+  "scene.arena": "Live arena",
+  "scene.cathedral": "Cathedral",
+  "scene.plate": "Plate",
+  "scene.canyon": "Canyon"
+}
