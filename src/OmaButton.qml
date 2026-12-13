@@ -18,7 +18,7 @@ AbstractButton {
     background: Rectangle {
         radius: Math.min(6, theme.radius)
         color: root.checked ? Oma.selectedFill : root.down ? Oma.pressedFill : root.hovered ? Oma.hoverFill : Oma.normalFill
-        border.width: 1
+        border.width: root.checked ? Oma.selectedBorderWidth : root.hovered ? Oma.hoverBorderWidth : Oma.normalBorderWidth
         border.color: root.checked ? Oma.selectedBorder : root.hovered ? Oma.hoverBorder : Oma.normalBorder
         opacity: root.enabled ? 1 : 0.45
     }

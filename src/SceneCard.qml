@@ -21,7 +21,7 @@ Rectangle {
     implicitHeight: 96
     radius: Math.min(6, theme.radius)
     color: current ? Oma.selectedFill : tap.pressed ? Oma.pressedFill : hover.hovered ? Oma.hoverFill : Oma.normalFill
-    border.width: 1
+    border.width: current ? Oma.selectedBorderWidth : hover.hovered ? Oma.hoverBorderWidth : 0
     border.color: current ? Oma.selectedBorder : hover.hovered ? Oma.hoverBorder : "transparent"
 
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
@@ -37,7 +37,7 @@ Rectangle {
             Layout.bottomMargin: 2
             textFormat: Text.PlainText
             text: card.glyph
-            color: theme.foreground
+            color: card.current ? Oma.selectedColor : theme.foreground
             opacity: card.current ? 1 : 0.7
             font.family: Oma.fontFamily
             font.pixelSize: Oma.title + 2

@@ -5,6 +5,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QQmlApplicationEngine>
+#include <QQmlExpression>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickStyle>
@@ -527,6 +528,37 @@ private slots:
         QVERIFY(theme.light());
     }
 
+    void themeReadsTheShellStyle() {
+        // The shell's parser takes quoted strings, numbers, width lists and
+        // bare words, with comments after them, each under its section.
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/shell.toml", "# a theme's own shell styling\n"
+                                                        "[controls]\n"
+                                                        "selected-color = \"accent\" # lit\n"
+                                                        "selected-fill-alpha = 0.5\n"
+                                                        "normal-border-width = 0 2\n"
+                                                        "hover-cursor-color = foreground\n"
+                                                        "[font]\n"
+                                                        "base-size = 14\n"
+                                                        "orphan\n"));
+        Theme theme(dir.path());
+        QCOMPARE(theme.shell().value("controls.selected-color").toString(), QString("accent"));
+        QCOMPARE(theme.shell().value("controls.selected-fill-alpha").toString(), QString("0.5"));
+        QCOMPARE(theme.shell().value("controls.normal-border-width").toString(), QString("0 2"));
+        QCOMPARE(theme.shell().value("controls.hover-cursor-color").toString(), QString("foreground"));
+        QCOMPARE(theme.shell().value("font.base-size").toString(), QString("14"));
+        QCOMPARE(theme.fontFamily(), QString("monospace"));
+
+        // The user's own file, made by `omarchy display text size`, wins and
+        // is followed live.
+        QSignalSpy changed(&theme, &Theme::changed);
+        QVERIFY(write(dir.path() + "/user-shell.toml", "[font]\nbase-size = 20\n"));
+        QTRY_COMPARE(theme.shell().value("font.base-size").toString(), QString("20"));
+        QVERIFY(changed.count() >= 1);
+        QCOMPARE(theme.shell().value("controls.selected-color").toString(), QString("accent"));
+    }
+
     void themeAsksHyprlandAgainOnlyWhenItReloads() {
         // The fake Hyprland lives outside the theme directory, whose changes
         // the Theme also follows.
@@ -691,6 +723,11 @@ private slots:
         QTemporaryDir dir;
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
+        // A theme with its own shell styling: the window's controls take it.
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "accent = \"#3366ff\"\n"));
+        QVERIFY(write(dir.path() + "/theme/shell.toml", "[controls]\nselected-color = \"accent\"\n"
+                                                        "selected-fill-alpha = 0.5\n[font]\nbase-size = 18\n"));
         Theme theme(dir.path());
         FakeEngine engine;
         Backend backend(&engine, dir.filePath("config"));
@@ -710,6 +747,16 @@ private slots:
         QVERIFY(window);
         QVERIFY(QTest::qWaitForWindowExposed(window));
         window->requestActivate();
+
+        auto style = [&](const QString &expression) {
+            QQmlExpression read(qmlContext(window), window, expression);
+            return read.evaluate();
+        };
+        const QColor selected = style("Oma.selectedFill").value<QColor>();
+        QCOMPARE(selected.rgb(), QColor("#3366ff").rgb());
+        QVERIFY(qAbs(selected.alphaF() - 0.5) < 0.01);
+        QCOMPARE(style("Oma.body").toInt(), 20);
+        QCOMPARE(style("Oma.fontFamily").toString(), QString("monospace"));
         QVERIFY(QTest::qWaitForWindowActive(window));
 
         auto *status = item(window->contentItem(), "status");

@@ -16,7 +16,7 @@ ComboBox {
     background: Rectangle {
         radius: Math.min(6, theme.radius)
         color: root.pressed ? Oma.pressedFill : root.hovered ? Oma.hoverFill : Oma.normalFill
-        border.width: 1
+        border.width: root.popup.visible ? Oma.selectedBorderWidth : root.hovered ? Oma.hoverBorderWidth : Oma.normalBorderWidth
         border.color: root.popup.visible ? Oma.selectedBorder : root.hovered ? Oma.hoverBorder : Oma.normalBorder
     }
 
@@ -78,7 +78,7 @@ ComboBox {
         background: Rectangle {
             color: theme.background
             radius: Math.min(6, theme.radius)
-            border.width: 1
+            border.width: Math.max(1, Oma.normalBorderWidth)
             border.color: Oma.normalBorder
         }
     }

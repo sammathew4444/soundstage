@@ -45,7 +45,10 @@ double luminance(const QColor &c) {
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
     : QObject(parent),
-      m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
+      m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory),
+      m_userShell(directory.isEmpty() ? QDir::homePath() + "/.config/omarchy/shell.toml" : directory + "/user-shell.toml"),
+      m_fontConfig(directory.isEmpty() ? QDir::homePath() + "/.config/fontconfig/fonts.conf" : QString()),
+      m_resolveFont(directory.isEmpty() && !QStandardPaths::findExecutable("fc-match").isEmpty()) {
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
@@ -104,14 +107,43 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     });
     if (!events.isEmpty())
         m_events.connectToServer(events, QIODevice::ReadOnly);
+    // The family behind `monospace`, by name, so a font that isn't the
+    // system default still reaches Qt the way it reaches the shell.
+    connect(&m_fontProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        const QString family = QString::fromUtf8(m_fontProcess.readAllStandardOutput()).trimmed();
+        if (code == 0 && status == QProcess::NormalExit && !family.isEmpty() && family != m_fontFamily) {
+            m_fontFamily = family;
+            emit changed();
+        }
+        if (m_fontAgain) {
+            m_fontAgain = false;
+            refreshFont();
+        }
+    });
     refreshRounding();
+    refreshFont();
     reload();
+}
+
+void Theme::refreshFont() {
+    if (!m_resolveFont)
+        return;
+    if (m_fontProcess.state() != QProcess::NotRunning) {
+        m_fontAgain = true;
+        return;
+    }
+    m_fontProcess.start("fc-match", {"-f", "%{family[0]}", "monospace"});
 }
 
 Theme::~Theme() {
     // Nothing reconnects or asks again while the members go.
     m_events.disconnect();
     m_roundingProcess.disconnect();
+    m_fontProcess.disconnect();
+    if (m_fontProcess.state() != QProcess::NotRunning) {
+        m_fontProcess.kill();
+        m_fontProcess.waitForFinished(1000);
+    }
     if (m_roundingProcess.state() != QProcess::NotRunning) {
         m_roundingProcess.kill();
         m_roundingProcess.waitForFinished(1000);
@@ -166,6 +198,36 @@ Theme::Palette Theme::readThemeColors(const QString &path) {
     return palette;
 }
 
+QVariantMap Theme::readShellStyle(const QString &path) {
+    QVariantMap values;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return values;
+    static const QRegularExpression sectionLine(R"re(^\[([A-Za-z0-9_-]+)\]\s*(#.*)?$)re");
+    static const QRegularExpression quoted(R"re(^([A-Za-z0-9_-]+)\s*=\s*["']([^"']+)["']\s*(#.*)?$)re");
+    static const QRegularExpression number(R"re(^([A-Za-z0-9_-]+)\s*=\s*(-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?){0,3})\s*(#.*)?$)re");
+    static const QRegularExpression bare(R"re(^([A-Za-z0-9_-]+)\s*=\s*([A-Za-z][A-Za-z0-9_.-]*)\s*(#.*)?$)re");
+    QString section;
+    while (!file.atEnd()) {
+        const QString line = QString::fromUtf8(file.readLine()).trimmed();
+        if (line.isEmpty() || line.startsWith('#'))
+            continue;
+        if (const auto match = sectionLine.match(line); match.hasMatch()) {
+            section = match.captured(1);
+            continue;
+        }
+        for (const auto *pattern : {&quoted, &number, &bare}) {
+            const auto match = pattern->match(line);
+            if (match.hasMatch()) {
+                if (!section.isEmpty())
+                    values.insert(section + '.' + match.captured(1), match.captured(2));
+                break;
+            }
+        }
+    }
+    return values;
+}
+
 QColor Theme::color(const QString &key) const {
     if (const auto it = m_colors.constFind(key); it != m_colors.constEnd())
         return *it;
@@ -198,17 +260,31 @@ void Theme::reload() {
     while (!QFileInfo::exists(ancestor) && ancestor != "/")
         ancestor = QFileInfo(ancestor).absolutePath();
     QStringList candidates{ancestor, QFileInfo(ancestor).absolutePath(), m_directory,
-                           m_directory + "/theme", m_directory + "/theme/colors.toml"};
+                           m_directory + "/theme", m_directory + "/theme/colors.toml",
+                           m_directory + "/theme/shell.toml",
+                           // The user's own overrides, created and removed by
+                           // `omarchy display text size` and by hand.
+                           QFileInfo(m_userShell).absolutePath(), m_userShell};
+    if (!m_fontConfig.isEmpty())
+        candidates << QFileInfo(m_fontConfig).absolutePath() << m_fontConfig;
     candidates.removeDuplicates();
     for (const auto &path : candidates)
         if (QFileInfo::exists(path))
             m_watcher.addPath(path);
 
+    // The user's keys win over the theme's, as in the shell.
+    QVariantMap shell = readShellStyle(m_directory + "/theme/shell.toml");
+    const QVariantMap user = readShellStyle(m_userShell);
+    for (auto it = user.begin(); it != user.end(); ++it)
+        shell.insert(it.key(), it.value());
+
     const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
     const bool light = palette.colors.isEmpty() ? false : palette.light;
-    if (palette.colors != m_colors || light != m_light) {
+    if (palette.colors != m_colors || light != m_light || shell != m_shell) {
         m_colors = palette.colors;
         m_light = light;
+        m_shell = shell;
         emit changed();
     }
+    refreshFont();
 }

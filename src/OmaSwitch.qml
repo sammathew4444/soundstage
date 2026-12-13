@@ -20,7 +20,7 @@ Item {
         anchors.fill: parent
         radius: root.rounded ? height / 2 : 0
         color: root.checked ? Oma.selectedFill : Oma.normalFill
-        border.width: 1
+        border.width: root.checked ? Oma.selectedBorderWidth : mouse.containsMouse ? Oma.hoverBorderWidth : Oma.normalBorderWidth
         border.color: root.checked ? Oma.selectedBorder : mouse.containsMouse ? Oma.hoverBorder : Oma.normalBorder
         Behavior on color { ColorAnimation { duration: 120 } }
 
@@ -31,7 +31,7 @@ Item {
             y: root.knobInset
             // Mirrored, the knob is thrown toward the left when on.
             x: root.checked !== root.LayoutMirroring.enabled ? track.width - width - root.knobInset : root.knobInset
-            color: root.checked ? theme.foreground : Oma.dim
+            color: root.checked ? Oma.selectedColor : Oma.dim
             Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
         }
     }

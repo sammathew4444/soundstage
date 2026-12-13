@@ -15,6 +15,8 @@ Room effects and an equalizer for everything your computer plays. Pick a concert
 - **Presets**: save the whole sound under a name (Ctrl+S) and pick it from the strip.
 - Undo and redo every change.
 
+It looks like the rest of Omarchy and follows it live: every theme's palette, light or dark, the shell's control styling from the theme's `shell.toml` (and your own `~/.config/omarchy/shell.toml`), the text size from `omarchy display text size`, the font from `omarchy font set`, and Hyprland's window rounding.
+
 The effects keep playing after you close the window, and come back when you log in. Volume keys keep working as before: they still control your real speakers.
 
 ## How it works
