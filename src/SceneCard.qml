@@ -1,14 +1,15 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// A scene or saved preset on the strip at the top: what it's called, what it
-// sounds like, and the key that picks it.
+// A scene or saved preset on the strip at the top, in the shell's control
+// states: its icon, what it's called, what it sounds like, and the key that
+// picks it. The one playing takes the selected fill and a solid border.
 Rectangle {
     id: card
 
     required property string title
+    property string glyph: ""
     property string detail: ""
     property string hint: ""
     property bool current: false
@@ -16,53 +17,65 @@ Rectangle {
     signal picked()
     signal removed()
 
-    readonly property color surface: Qt.tint(theme.background, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06))
-
     implicitWidth: 136
-    implicitHeight: 72
-    radius: theme.radius
-    color: current ? Qt.tint(theme.background, Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16))
-                   : hover.hovered ? Qt.tint(surface, Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.05))
-                                   : surface
-    border.width: current ? 2 : 1
-    border.color: current ? theme.accent : "transparent"
+    implicitHeight: 96
+    radius: Math.min(6, theme.radius)
+    color: current ? Oma.selectedFill : tap.pressed ? Oma.pressedFill : hover.hovered ? Oma.hoverFill : Oma.normalFill
+    border.width: 1
+    border.color: current ? Oma.selectedBorder : hover.hovered ? Oma.hoverBorder : "transparent"
 
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { onTapped: card.picked() }
+    TapHandler { id: tap; onTapped: card.picked() }
 
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 10
         anchors.leftMargin: 12
-        spacing: 2
+        spacing: 1
 
+        Text {
+            Layout.bottomMargin: 2
+            textFormat: Text.PlainText
+            text: card.glyph
+            color: theme.foreground
+            opacity: card.current ? 1 : 0.7
+            font.family: Oma.fontFamily
+            font.pixelSize: Oma.title + 2
+        }
+        Item { Layout.fillHeight: true }
         Label {
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             Layout.rightMargin: card.removable ? 16 : 0
             text: card.title
-            font.pixelSize: 14
+            font.pixelSize: Oma.body
             font.bold: true
             elide: Text.ElideRight
         }
         Label {
             Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
             visible: text !== ""
             text: card.detail
-            font.pixelSize: 12
-            color: theme.colors.muted
+            font.pixelSize: Oma.caption
+            color: Oma.dim
+            // Two short lines read better than one cut off.
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
             elide: Text.ElideRight
+            lineHeight: 0.95
         }
-        Item { Layout.fillHeight: true }
     }
 
     Label {
-        anchors.bottom: parent.bottom
+        anchors.top: parent.top
         anchors.right: parent.right
-        anchors.margins: 8
+        anchors.margins: 10
         visible: card.hint !== "" && !card.removable
         text: card.hint
-        font.pixelSize: 11
-        color: theme.colors.muted
+        font.pixelSize: Oma.caption
+        font.bold: true
+        color: Oma.dim
     }
 
     // Saved presets can go; the built-in scenes stay.
@@ -74,8 +87,8 @@ Rectangle {
         visible: card.removable && hover.hovered
         text: "×"
         padding: 4
-        font.pixelSize: 16
-        color: removeHover.hovered ? theme.colors.red : theme.colors.muted
+        font.pixelSize: Oma.title
+        color: removeHover.hovered ? theme.colors.red : Oma.dim
         HoverHandler { id: removeHover }
         TapHandler { onTapped: card.removed() }
     }

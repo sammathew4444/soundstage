@@ -12,6 +12,9 @@ ApplicationWindow {
     visible: true
     title: "Soundstage"
     color: theme.background
+    // The shell's family and size, which every control below inherits.
+    font.family: Oma.fontFamily
+    font.pixelSize: Oma.body
 
     Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
@@ -174,80 +177,101 @@ ApplicationWindow {
             anchors.topMargin: 14
             spacing: 14
 
-            // What's on, and where the sound goes.
+            // What's on, and where the sound goes: the shell's panel hero, an
+            // icon, the title and a status line in small capitals.
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 16
+                spacing: 12
+
+                Text {
+                    textFormat: Text.PlainText
+                    text: Oma.glyphs.app
+                    color: theme.foreground
+                    opacity: backend.enabled ? 1 : 0.5
+                    font.family: Oma.fontFamily
+                    font.pixelSize: Oma.display
+                }
 
                 ColumnLayout {
                     Layout.fillWidth: true
+                    Layout.leftMargin: 4
                     spacing: 2
 
                     Label {
                         text: "Soundstage"
-                        font.pixelSize: 22
+                        font.pixelSize: Oma.title
                         font.bold: true
                     }
                     Label {
                         objectName: "status"
                         Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignLeft
                         text: win.statusText()
-                        color: backend.error !== "" ? theme.colors.red
-                             : backend.bypass ? theme.accent : theme.colors.muted
+                        color: backend.error !== "" ? theme.colors.red : backend.bypass ? theme.foreground : Oma.dim
+                        font.pixelSize: Oma.caption
+                        font.bold: true
+                        font.letterSpacing: backend.error !== "" ? 0 : 1.2
+                        font.capitalization: backend.error !== "" ? Font.MixedCase : Font.AllUppercase
                         elide: Text.ElideRight
                     }
                 }
 
-                Button {
+                OmaButton {
                     objectName: "savePreset"
+                    glyph: Oma.glyphs.save
                     text: qsTr("Save preset")
-                    flat: true
-                    focusPolicy: Qt.NoFocus
-                    Material.roundedScale: theme.radius
                     onClicked: presetDialog.open()
                 }
 
-                Button {
+                OmaButton {
                     id: compare
                     objectName: "compare"
+                    glyph: Oma.glyphs.compare
                     text: qsTr("Hear original")
                     checkable: true
                     checked: backend.bypass
                     enabled: backend.enabled
-                    flat: !checked
-                    highlighted: checked
-                    focusPolicy: Qt.NoFocus
-                    Material.roundedScale: theme.radius
                     onToggled: backend.setBypass(checked)
-                    contentItem: Label {
-                        text: compare.text
-                        font: compare.font
-                        color: compare.checked ? theme.accentForeground : theme.foreground
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
                 }
 
-                RowLayout {
-                    spacing: 4
-                    Label {
-                        text: qsTr("Effects")
-                        font.bold: true
-                    }
-                    Switch {
-                        objectName: "power"
-                        checked: backend.enabled
-                        focusPolicy: Qt.NoFocus
-                        onToggled: backend.setEnabled(checked)
-                    }
+                Rectangle {
+                    Layout.preferredWidth: 1
+                    Layout.preferredHeight: 26
+                    Layout.leftMargin: 4
+                    Layout.rightMargin: 4
+                    color: Oma.separator
                 }
+
+                Label {
+                    text: qsTr("Effects")
+                    font.bold: true
+                }
+                OmaSwitch {
+                    objectName: "power"
+                    checked: backend.enabled
+                    onToggled: backend.setEnabled(!backend.enabled)
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: Oma.separator
+            }
+
+            Label {
+                Layout.bottomMargin: -6
+                text: qsTr("Scenes")
+                color: Oma.dim
+                font.pixelSize: Oma.caption
+                font.bold: true
             }
 
             ListView {
                 id: sceneList
                 objectName: "scenes"
                 Layout.fillWidth: true
-                Layout.preferredHeight: 72
+                Layout.preferredHeight: 96
                 orientation: ListView.Horizontal
                 spacing: 10
                 clip: true
@@ -277,7 +301,8 @@ ApplicationWindow {
                 delegate: SceneCard {
                     required property var modelData
                     width: sceneList.cardWidth
-                    height: 72
+                    height: 96
+                    glyph: Oma.glyphs[modelData.kind === "scene" ? modelData.id : "preset"] || ""
                     title: modelData.kind === "scene" ? win.sceneName(modelData.id) : modelData.id
                     detail: modelData.kind === "scene" ? win.sceneDetail(modelData.id) : qsTr("Your preset")
                     hint: modelData.hint
@@ -296,19 +321,17 @@ ApplicationWindow {
                     id: reverb
                     objectName: "reverbPanel"
                     title: qsTr("Reverb")
+                    glyph: Oma.glyphs.reverb
                     switchKey: "reverbOn"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.horizontalStretchFactor: 5
 
                     tools: [
-                        ComboBox {
+                        OmaDropdown {
                             id: roomBox
                             objectName: "room"
                             Layout.preferredWidth: 170
-                            implicitHeight: 40
-                            Material.roundedScale: theme.radius
-                            focusPolicy: Qt.NoFocus
                             model: backend.rooms.map(id => ({ value: id, text: win.roomName(id) }))
                             textRole: "text"
                             valueRole: "value"
@@ -317,8 +340,11 @@ ApplicationWindow {
                         },
                         Label {
                             Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignLeft
                             text: qsTr("%1 s tail").arg(win.num(backend.reverbSeconds, 1))
-                            color: theme.colors.muted
+                            color: Oma.dim
+                            font.pixelSize: Oma.caption
+                            font.bold: true
                             elide: Text.ElideRight
                         }
                     ]
@@ -381,6 +407,7 @@ ApplicationWindow {
                     id: echo
                     objectName: "echoPanel"
                     title: qsTr("Echo")
+                    glyph: Oma.glyphs.echo
                     switchKey: "echoOn"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -406,6 +433,7 @@ ApplicationWindow {
                 EffectPanel {
                     objectName: "outputPanel"
                     title: qsTr("Output")
+                    glyph: Oma.glyphs.output
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.horizontalStretchFactor: 2
@@ -420,23 +448,32 @@ ApplicationWindow {
                         key: "outputGain"; label: qsTr("Volume"); from: -24; to: 12; stepSize: 0.5
                         valueText: win.db(win.settings.outputGain)
                     }
-                    CheckBox {
-                        id: headroomBox
-                        objectName: "autoHeadroom"
-                        Layout.leftMargin: -8
-                        text: qsTr("Prevent clipping")
-                        checked: win.settings.autoHeadroom
-                        focusPolicy: Qt.NoFocus
-                        onToggled: backend.toggle("autoHeadroom")
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 6
+                        spacing: 8
+
+                        Label {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignLeft
+                            text: qsTr("Prevent clipping")
+                            elide: Text.ElideRight
+                        }
+                        OmaSwitch {
+                            id: headroomBox
+                            objectName: "autoHeadroom"
+                            checked: win.settings.autoHeadroom
+                            onToggled: backend.toggle("autoHeadroom")
+                        }
                     }
                     Label {
                         Layout.fillWidth: true
-                        Layout.topMargin: -8
+                        horizontalAlignment: Text.AlignLeft
                         text: !win.settings.autoHeadroom ? qsTr("Loud boosts may distort")
                             : backend.headroom < -0.05 ? qsTr("Lowered by %1 dB").arg(win.num(-backend.headroom, 1))
                             : qsTr("Nothing to lower")
-                        color: theme.colors.muted
-                        font.pixelSize: 12
+                        color: Oma.dim
+                        font.pixelSize: Oma.caption
                         wrapMode: Text.Wrap
                     }
                 }
@@ -446,18 +483,16 @@ ApplicationWindow {
                 id: eq
                 objectName: "eqPanel"
                 title: qsTr("Equalizer")
+                glyph: Oma.glyphs.eq
                 switchKey: "eqOn"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
                 tools: [
-                    ComboBox {
+                    OmaDropdown {
                         id: eqBox
                         objectName: "eqPreset"
                         Layout.preferredWidth: 170
-                        implicitHeight: 40
-                        Material.roundedScale: theme.radius
-                        focusPolicy: Qt.NoFocus
                         model: backend.eqPresets.map(id => ({ value: id, text: win.eqName(id) }))
                         textRole: "text"
                         valueRole: "value"
@@ -466,12 +501,10 @@ ApplicationWindow {
                         onActivated: backend.applyEqPreset(currentValue)
                     },
                     Item { Layout.fillWidth: true },
-                    Button {
+                    OmaButton {
                         objectName: "flatten"
+                        glyph: Oma.glyphs.reset
                         text: qsTr("Reset")
-                        flat: true
-                        focusPolicy: Qt.NoFocus
-                        Material.roundedScale: theme.radius
                         onClicked: backend.applyEqPreset("flat")
                     }
                 ]
@@ -490,7 +523,7 @@ ApplicationWindow {
                         ctx.reset()
                         const w = width, h = height
                         const y = d => h / 2 - Math.max(-range, Math.min(range, d)) / range * (h / 2 - 4)
-                        ctx.strokeStyle = theme.colors.selection
+                        ctx.strokeStyle = Oma.separator
                         ctx.lineWidth = 1
                         for (const d of [-12, -6, 0, 6, 12]) {
                             ctx.globalAlpha = d === 0 ? 1 : 0.5
@@ -510,12 +543,12 @@ ApplicationWindow {
                             ctx.lineTo(x(i), y(points[i]))
                         ctx.lineTo(x(points.length - 1), y(0))
                         ctx.closePath()
-                        ctx.fillStyle = Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
+                        ctx.fillStyle = Oma.selectedFill
                         ctx.fill()
                         ctx.beginPath()
                         for (let i = 0; i < points.length; ++i)
                             i === 0 ? ctx.moveTo(x(i), y(points[i])) : ctx.lineTo(x(i), y(points[i]))
-                        ctx.strokeStyle = theme.accent
+                        ctx.strokeStyle = theme.foreground
                         ctx.lineWidth = 2
                         ctx.stroke()
                     }
@@ -563,12 +596,14 @@ ApplicationWindow {
         objectName: "help"
         anchors.centerIn: Overlay.overlay
         modal: true
+        // The shell darkens what is behind a dialog rather than washing it out.
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.45) }
         focus: true
         padding: 24
         background: Rectangle {
             color: theme.background
-            border.color: theme.colors.selection
-            radius: theme.radius
+            border.color: Oma.normalBorder
+            radius: Math.min(8, theme.radius)
         }
 
         ColumnLayout {
@@ -599,12 +634,11 @@ ApplicationWindow {
                     spacing: 24
 
                     Label {
-                        Layout.preferredWidth: 110
+                        Layout.preferredWidth: 130
                         text: modelData.keys
-                        color: theme.accent
                         font.bold: true
                     }
-                    Label { text: modelData.action }
+                    Label { text: modelData.action; color: Oma.dim }
                 }
             }
         }
@@ -615,14 +649,53 @@ ApplicationWindow {
         objectName: "presetDialog"
         anchors.centerIn: Overlay.overlay
         modal: true
+        // The shell darkens what is behind a dialog rather than washing it out.
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.45) }
         title: qsTr("Save as preset")
         Material.roundedScale: theme.radius
         background: Rectangle {
             color: theme.background
-            border.color: theme.colors.selection
-            radius: theme.radius
+            border.color: Oma.normalBorder
+            radius: Math.min(8, theme.radius)
         }
-        standardButtons: Dialog.Save | Dialog.Cancel
+        // The title and buttons in the window's own type and controls, not
+        // Material's large heading and accent-colored text buttons.
+        header: Label {
+            text: presetDialog.title
+            padding: 20
+            bottomPadding: 4
+            font.pixelSize: Oma.title
+            font.bold: true
+            LayoutMirroring.enabled: win.rightToLeft
+            horizontalAlignment: Text.AlignLeft
+        }
+        footer: Item {
+            implicitHeight: buttons.implicitHeight + 24
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            RowLayout {
+                id: buttons
+                anchors.fill: parent
+                anchors.margins: 20
+                anchors.topMargin: 4
+                spacing: 8
+
+                Item { Layout.fillWidth: true }
+                OmaButton {
+                    objectName: "presetCancel"
+                    text: qsTr("Cancel")
+                    onClicked: presetDialog.reject()
+                }
+                OmaButton {
+                    objectName: "presetSave"
+                    glyph: Oma.glyphs.save
+                    text: qsTr("Save")
+                    enabled: nameField.text.trim() !== ""
+                    onClicked: presetDialog.accept()
+                }
+            }
+        }
         onOpened: {
             nameField.text = win.settings.scene.startsWith("preset:") ? win.settings.scene.slice(7) : ""
             nameField.forceActiveFocus()
@@ -646,7 +719,7 @@ ApplicationWindow {
                 Layout.preferredWidth: 340
                 visible: backend.presets.indexOf(nameField.text.trim()) >= 0
                 text: qsTr("This replaces the preset with that name.")
-                color: theme.colors.muted
+                color: Oma.dim
                 wrapMode: Text.Wrap
             }
         }

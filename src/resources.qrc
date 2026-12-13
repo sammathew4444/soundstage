@@ -1,6 +1,11 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file alias="Oma.qml">Oma.qml</file>
+        <file alias="qmldir">qmldir</file>
+        <file alias="OmaSwitch.qml">OmaSwitch.qml</file>
+        <file alias="OmaButton.qml">OmaButton.qml</file>
+        <file alias="OmaDropdown.qml">OmaDropdown.qml</file>
         <file alias="ParamSlider.qml">ParamSlider.qml</file>
         <file alias="EqBand.qml">EqBand.qml</file>
         <file alias="SceneCard.qml">SceneCard.qml</file>

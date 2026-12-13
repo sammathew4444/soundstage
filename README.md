@@ -68,11 +68,23 @@ A running window follows these changes as they happen.
 
 ## Bar widget
 
-`bar-widget/` is an Omarchy shell plugin that puts Soundstage in the top bar: the icon lights up while the effects run, a left click opens a card with the switch, the scenes, your presets, the reverb amount and the echo and equalizer switches, a right click turns the effects on or off, and the wheel adds or takes away reverb.
+`bar-widget/` is an Omarchy shell plugin that puts Soundstage in the top bar, built like the shell's own panels. The icon lights up while the effects run. A left click opens a panel with the switch, the scenes and your presets, the reverb amount, and the echo and equalizer switches. A right click turns the effects on or off, and the mouse wheel adds or takes away reverb.
+
+<img src="docs/panel.png" alt="The Soundstage bar panel" width="360">
+
+| Key | In the panel |
+| --- | --- |
+| `j` `k` / arrows | Move between rows |
+| `Enter` / `Space` | Pick the row, or flip its switch |
+| `1` – `9` | Pick a scene |
+| `h` `l` / arrows on Reverb | Less or more reverb |
+| `Tab` | Move to the next panel on the bar |
+| `Esc` | Close |
 
 ```sh
 cp -r bar-widget ~/.config/omarchy/plugins/sam.soundstage
 omarchy bar put sam.soundstage --section right
+omarchy-shell sam.soundstage toggle   # open it from a key binding
 ```
 
 ## Build
